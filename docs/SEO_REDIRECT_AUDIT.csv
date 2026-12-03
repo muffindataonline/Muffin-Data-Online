@@ -1,0 +1,156 @@
+Source URL,Variant,Expected target,Policy result (shared/canonical.js),Hops,Status code,Result,Notes
+https://www.muffindata.online/calculator,https www,https://www.muffindata.online/get-a-data-evaluation,https://www.muffindata.online/get-a-data-evaluation,1,301,PASS,Retired page
+https://muffindata.online/calculator,https apex,https://www.muffindata.online/get-a-data-evaluation,https://www.muffindata.online/get-a-data-evaluation,1,301,PASS,Retired page
+http://www.muffindata.online/calculator,http www,https://www.muffindata.online/get-a-data-evaluation,https://www.muffindata.online/get-a-data-evaluation,1,301,PASS,Retired page
+http://muffindata.online/calculator,http apex,https://www.muffindata.online/get-a-data-evaluation,https://www.muffindata.online/get-a-data-evaluation,1,301,PASS,Retired page
+https://www.muffindata.online/calculator/,trailing slash,https://www.muffindata.online/get-a-data-evaluation,https://www.muffindata.online/get-a-data-evaluation,1,301,PASS,Retired page
+https://www.muffindata.online/calculator/index.html,/index.html,https://www.muffindata.online/get-a-data-evaluation,https://www.muffindata.online/get-a-data-evaluation,1,301,PASS,Retired page
+https://www.muffindata.online/how-licensing-works,https www,https://www.muffindata.online/how-it-works,https://www.muffindata.online/how-it-works,1,301,PASS,Retired page
+https://muffindata.online/how-licensing-works,https apex,https://www.muffindata.online/how-it-works,https://www.muffindata.online/how-it-works,1,301,PASS,Retired page
+http://www.muffindata.online/how-licensing-works,http www,https://www.muffindata.online/how-it-works,https://www.muffindata.online/how-it-works,1,301,PASS,Retired page
+http://muffindata.online/how-licensing-works,http apex,https://www.muffindata.online/how-it-works,https://www.muffindata.online/how-it-works,1,301,PASS,Retired page
+https://www.muffindata.online/how-licensing-works/,trailing slash,https://www.muffindata.online/how-it-works,https://www.muffindata.online/how-it-works,1,301,PASS,Retired page
+https://www.muffindata.online/how-licensing-works/index.html,/index.html,https://www.muffindata.online/how-it-works,https://www.muffindata.online/how-it-works,1,301,PASS,Retired page
+https://www.muffindata.online/data-we-license,https www,https://www.muffindata.online/what-data-we-buy,https://www.muffindata.online/what-data-we-buy,1,301,PASS,Retired page
+https://muffindata.online/data-we-license,https apex,https://www.muffindata.online/what-data-we-buy,https://www.muffindata.online/what-data-we-buy,1,301,PASS,Retired page
+http://www.muffindata.online/data-we-license,http www,https://www.muffindata.online/what-data-we-buy,https://www.muffindata.online/what-data-we-buy,1,301,PASS,Retired page
+http://muffindata.online/data-we-license,http apex,https://www.muffindata.online/what-data-we-buy,https://www.muffindata.online/what-data-we-buy,1,301,PASS,Retired page
+https://www.muffindata.online/data-we-license/,trailing slash,https://www.muffindata.online/what-data-we-buy,https://www.muffindata.online/what-data-we-buy,1,301,PASS,Retired page
+https://www.muffindata.online/data-we-license/index.html,/index.html,https://www.muffindata.online/what-data-we-buy,https://www.muffindata.online/what-data-we-buy,1,301,PASS,Retired page
+https://www.muffindata.online/get-a-quote,https www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://muffindata.online/get-a-quote,https apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+http://www.muffindata.online/get-a-quote,http www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+http://muffindata.online/get-a-quote,http apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/get-a-quote/,trailing slash,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/get-a-quote/index.html,/index.html,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/operating-companies,https www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://muffindata.online/operating-companies,https apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+http://www.muffindata.online/operating-companies,http www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+http://muffindata.online/operating-companies,http apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/operating-companies/,trailing slash,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/operating-companies/index.html,/index.html,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/acquired-dormant-companies,https www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://muffindata.online/acquired-dormant-companies,https apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+http://www.muffindata.online/acquired-dormant-companies,http www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+http://muffindata.online/acquired-dormant-companies,http apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/acquired-dormant-companies/,trailing slash,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/acquired-dormant-companies/index.html,/index.html,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/closing-companies,https www,https://www.muffindata.online/insights/selling-data-when-closing-a-business,https://www.muffindata.online/insights/selling-data-when-closing-a-business,1,301,PASS,Retired page
+https://muffindata.online/closing-companies,https apex,https://www.muffindata.online/insights/selling-data-when-closing-a-business,https://www.muffindata.online/insights/selling-data-when-closing-a-business,1,301,PASS,Retired page
+http://www.muffindata.online/closing-companies,http www,https://www.muffindata.online/insights/selling-data-when-closing-a-business,https://www.muffindata.online/insights/selling-data-when-closing-a-business,1,301,PASS,Retired page
+http://muffindata.online/closing-companies,http apex,https://www.muffindata.online/insights/selling-data-when-closing-a-business,https://www.muffindata.online/insights/selling-data-when-closing-a-business,1,301,PASS,Retired page
+https://www.muffindata.online/closing-companies/,trailing slash,https://www.muffindata.online/insights/selling-data-when-closing-a-business,https://www.muffindata.online/insights/selling-data-when-closing-a-business,1,301,PASS,Retired page
+https://www.muffindata.online/closing-companies/index.html,/index.html,https://www.muffindata.online/insights/selling-data-when-closing-a-business,https://www.muffindata.online/insights/selling-data-when-closing-a-business,1,301,PASS,Retired page
+https://www.muffindata.online/trust,https www,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://muffindata.online/trust,https apex,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+http://www.muffindata.online/trust,http www,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+http://muffindata.online/trust,http apex,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/trust/,trailing slash,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/trust/index.html,/index.html,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/de-identification-standard,https www,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://muffindata.online/de-identification-standard,https apex,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+http://www.muffindata.online/de-identification-standard,http www,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+http://muffindata.online/de-identification-standard,http apex,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/de-identification-standard/,trailing slash,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/de-identification-standard/index.html,/index.html,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/data-rights-india,https www,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://muffindata.online/data-rights-india,https apex,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+http://www.muffindata.online/data-rights-india,http www,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+http://muffindata.online/data-rights-india,http apex,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/data-rights-india/,trailing slash,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/data-rights-india/index.html,/index.html,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/licence-terms,https www,https://www.muffindata.online/exclusivity-agreement,https://www.muffindata.online/exclusivity-agreement,1,301,PASS,Retired page
+https://muffindata.online/licence-terms,https apex,https://www.muffindata.online/exclusivity-agreement,https://www.muffindata.online/exclusivity-agreement,1,301,PASS,Retired page
+http://www.muffindata.online/licence-terms,http www,https://www.muffindata.online/exclusivity-agreement,https://www.muffindata.online/exclusivity-agreement,1,301,PASS,Retired page
+http://muffindata.online/licence-terms,http apex,https://www.muffindata.online/exclusivity-agreement,https://www.muffindata.online/exclusivity-agreement,1,301,PASS,Retired page
+https://www.muffindata.online/licence-terms/,trailing slash,https://www.muffindata.online/exclusivity-agreement,https://www.muffindata.online/exclusivity-agreement,1,301,PASS,Retired page
+https://www.muffindata.online/licence-terms/index.html,/index.html,https://www.muffindata.online/exclusivity-agreement,https://www.muffindata.online/exclusivity-agreement,1,301,PASS,Retired page
+https://www.muffindata.online/for-ai-labs,https www,https://www.muffindata.online/ai-developers,https://www.muffindata.online/ai-developers,1,301,PASS,Retired page
+https://muffindata.online/for-ai-labs,https apex,https://www.muffindata.online/ai-developers,https://www.muffindata.online/ai-developers,1,301,PASS,Retired page
+http://www.muffindata.online/for-ai-labs,http www,https://www.muffindata.online/ai-developers,https://www.muffindata.online/ai-developers,1,301,PASS,Retired page
+http://muffindata.online/for-ai-labs,http apex,https://www.muffindata.online/ai-developers,https://www.muffindata.online/ai-developers,1,301,PASS,Retired page
+https://www.muffindata.online/for-ai-labs/,trailing slash,https://www.muffindata.online/ai-developers,https://www.muffindata.online/ai-developers,1,301,PASS,Retired page
+https://www.muffindata.online/for-ai-labs/index.html,/index.html,https://www.muffindata.online/ai-developers,https://www.muffindata.online/ai-developers,1,301,PASS,Retired page
+https://www.muffindata.online/refer-a-company,https www,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+https://muffindata.online/refer-a-company,https apex,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+http://www.muffindata.online/refer-a-company,http www,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+http://muffindata.online/refer-a-company,http apex,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+https://www.muffindata.online/refer-a-company/,trailing slash,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+https://www.muffindata.online/refer-a-company/index.html,/index.html,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+https://www.muffindata.online/disclaimer,https www,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+https://muffindata.online/disclaimer,https apex,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+http://www.muffindata.online/disclaimer,http www,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+http://muffindata.online/disclaimer,http apex,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+https://www.muffindata.online/disclaimer/,trailing slash,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+https://www.muffindata.online/disclaimer/index.html,/index.html,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-canada,https www,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://muffindata.online/data-buying-companies-canada,https apex,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+http://www.muffindata.online/data-buying-companies-canada,http www,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+http://muffindata.online/data-buying-companies-canada,http apex,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-canada/,trailing slash,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-canada/index.html,/index.html,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-north-america,https www,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://muffindata.online/data-buying-companies-north-america,https apex,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+http://www.muffindata.online/data-buying-companies-north-america,http www,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+http://muffindata.online/data-buying-companies-north-america,http apex,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-north-america/,trailing slash,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-north-america/index.html,/index.html,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-worldwide,https www,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://muffindata.online/data-buying-companies-worldwide,https apex,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+http://www.muffindata.online/data-buying-companies-worldwide,http www,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+http://muffindata.online/data-buying-companies-worldwide,http apex,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-worldwide/,trailing slash,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-buying-companies-worldwide/index.html,/index.html,https://www.muffindata.online/data-buying-companies,https://www.muffindata.online/data-buying-companies,1,301,PASS,Retired page
+https://www.muffindata.online/data-protection,https www,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://muffindata.online/data-protection,https apex,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+http://www.muffindata.online/data-protection,http www,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+http://muffindata.online/data-protection,http apex,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/data-protection/,trailing slash,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/data-protection/index.html,/index.html,https://www.muffindata.online/trust-governance,https://www.muffindata.online/trust-governance,1,301,PASS,Retired page
+https://www.muffindata.online/referrals,https www,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+https://muffindata.online/referrals,https apex,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+http://www.muffindata.online/referrals,http www,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+http://muffindata.online/referrals,http apex,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+https://www.muffindata.online/referrals/,trailing slash,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+https://www.muffindata.online/referrals/index.html,/index.html,https://www.muffindata.online/contact,https://www.muffindata.online/contact,1,301,PASS,Retired page
+https://www.muffindata.online/join,https www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://muffindata.online/join,https apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+http://www.muffindata.online/join,http www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+http://muffindata.online/join,http apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/join/,trailing slash,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/join/index.html,/index.html,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Retired page
+https://www.muffindata.online/privacy,https www,https://www.muffindata.online/privacy-policy,https://www.muffindata.online/privacy-policy,1,301,PASS,Retired page
+https://muffindata.online/privacy,https apex,https://www.muffindata.online/privacy-policy,https://www.muffindata.online/privacy-policy,1,301,PASS,Retired page
+http://www.muffindata.online/privacy,http www,https://www.muffindata.online/privacy-policy,https://www.muffindata.online/privacy-policy,1,301,PASS,Retired page
+http://muffindata.online/privacy,http apex,https://www.muffindata.online/privacy-policy,https://www.muffindata.online/privacy-policy,1,301,PASS,Retired page
+https://www.muffindata.online/privacy/,trailing slash,https://www.muffindata.online/privacy-policy,https://www.muffindata.online/privacy-policy,1,301,PASS,Retired page
+https://www.muffindata.online/privacy/index.html,/index.html,https://www.muffindata.online/privacy-policy,https://www.muffindata.online/privacy-policy,1,301,PASS,Retired page
+https://www.muffindata.online/terms,https www,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+https://muffindata.online/terms,https apex,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+http://www.muffindata.online/terms,http www,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+http://muffindata.online/terms,http apex,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+https://www.muffindata.online/terms/,trailing slash,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+https://www.muffindata.online/terms/index.html,/index.html,https://www.muffindata.online/terms-of-use,https://www.muffindata.online/terms-of-use,1,301,PASS,Retired page
+https://muffindata.online/,https apex,https://www.muffindata.online/,https://www.muffindata.online/,1,301,PASS,Live page host/format variant
+http://www.muffindata.online/,http www,https://www.muffindata.online/,https://www.muffindata.online/,1,301,PASS,Live page host/format variant
+http://muffindata.online/,http apex,https://www.muffindata.online/,https://www.muffindata.online/,1,301,PASS,Live page host/format variant
+https://www.muffindata.online//,trailing slash,https://www.muffindata.online/,https://www.muffindata.online/,1,301,PASS,Live page host/format variant
+https://www.muffindata.online//index.html,/index.html,https://www.muffindata.online/,https://www.muffindata.online/,1,301,PASS,Live page host/format variant
+https://muffindata.online/sell-your-data,https apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Live page host/format variant
+http://www.muffindata.online/sell-your-data,http www,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Live page host/format variant
+http://muffindata.online/sell-your-data,http apex,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Live page host/format variant
+https://www.muffindata.online/sell-your-data/,trailing slash,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Live page host/format variant
+https://www.muffindata.online/sell-your-data/index.html,/index.html,https://www.muffindata.online/sell-your-data,https://www.muffindata.online/sell-your-data,1,301,PASS,Live page host/format variant
+https://muffindata.online/data-buying-companies-usa,https apex,https://www.muffindata.online/data-buying-companies-usa,https://www.muffindata.online/data-buying-companies-usa,1,301,PASS,Live page host/format variant
+http://www.muffindata.online/data-buying-companies-usa,http www,https://www.muffindata.online/data-buying-companies-usa,https://www.muffindata.online/data-buying-companies-usa,1,301,PASS,Live page host/format variant
+http://muffindata.online/data-buying-companies-usa,http apex,https://www.muffindata.online/data-buying-companies-usa,https://www.muffindata.online/data-buying-companies-usa,1,301,PASS,Live page host/format variant
+https://www.muffindata.online/data-buying-companies-usa/,trailing slash,https://www.muffindata.online/data-buying-companies-usa,https://www.muffindata.online/data-buying-companies-usa,1,301,PASS,Live page host/format variant
+https://www.muffindata.online/data-buying-companies-usa/index.html,/index.html,https://www.muffindata.online/data-buying-companies-usa,https://www.muffindata.online/data-buying-companies-usa,1,301,PASS,Live page host/format variant
+https://muffindata.online/insights/how-to-sell-your-company-data,https apex,https://www.muffindata.online/insights/how-to-sell-your-company-data,https://www.muffindata.online/insights/how-to-sell-your-company-data,1,301,PASS,Live page host/format variant
+http://www.muffindata.online/insights/how-to-sell-your-company-data,http www,https://www.muffindata.online/insights/how-to-sell-your-company-data,https://www.muffindata.online/insights/how-to-sell-your-company-data,1,301,PASS,Live page host/format variant
+http://muffindata.online/insights/how-to-sell-your-company-data,http apex,https://www.muffindata.online/insights/how-to-sell-your-company-data,https://www.muffindata.online/insights/how-to-sell-your-company-data,1,301,PASS,Live page host/format variant
+https://www.muffindata.online/insights/how-to-sell-your-company-data/,trailing slash,https://www.muffindata.online/insights/how-to-sell-your-company-data,https://www.muffindata.online/insights/how-to-sell-your-company-data,1,301,PASS,Live page host/format variant
+https://www.muffindata.online/insights/how-to-sell-your-company-data/index.html,/index.html,https://www.muffindata.online/insights/how-to-sell-your-company-data,https://www.muffindata.online/insights/how-to-sell-your-company-data,1,301,PASS,Live page host/format variant
+http://muffindata.online/get-a-quote?stage=x&utm_source=mail&gclid=1,retired + params,https://www.muffindata.online/sell-your-data?utm_source=mail&gclid=1,https://www.muffindata.online/sell-your-data?utm_source=mail&gclid=1,1,301,PASS,UTM/gclid kept; meaningless params dropped
+https://www.muffindata.online/api/submissions/sell,POST API,(no redirect),null,0,422 on invalid / 405 on GET,PASS,POST is never redirected
+https://www.muffindata.online/404,error page,(served with 404),,0,404,PASS,Fixed 4 Dec: was a soft 200

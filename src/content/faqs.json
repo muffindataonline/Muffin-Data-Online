@@ -1,0 +1,52 @@
+[
+  {
+    "category": "Selling your data",
+    "items": [
+      { "id": "buy", "q": "Does Muffin Data buy business data?", "a": "Yes. Muffin Data is a business data acquisition company. We actively seek eligible business datasets from companies worldwide, evaluate them, and — where a dataset meets our commercial, legal and technical requirements — make a purchase proposal. Every purchase is governed by a written agreement signed by both parties." },
+      { "id": "who-can-sell", "q": "Which companies can sell their data?", "a": "Any legitimate organisation that owns, controls or holds the legal authority to sell or license the data it submits — from small businesses and startups to multinational corporations, research institutions and companies that are closing or restructuring." },
+      { "id": "outside-india", "q": "Do you buy data from companies outside India?", "a": "Yes. We welcome submissions from companies in every region, including North and South America, Europe, the United Kingdom, the Middle East, Africa, Asia and Oceania. Each international opportunity is assessed for the privacy, intellectual property, export, data localisation and sector rules that apply." },
+      { "id": "industries", "q": "Which industries do you purchase data from?", "a": "Practically every commercial industry, including manufacturing, finance, healthcare, retail, technology, logistics, education, construction, hospitality, energy, agriculture, automotive, telecoms and media, professional services, HR and customer support — plus many specialist sectors. See our industry directory for details." },
+      { "id": "types", "q": "What types of business data are you interested in?", "a": "Operational, industrial, financial, retail, customer-support, business-process, enterprise-software, research, text and document, speech and audio, image and video, multilingual, specialist and AI workflow data. Data categories describe our interests; they are not a list of datasets already approved for purchase." },
+      { "id": "small-company", "q": "Can a small company sell its data?", "a": "Yes. Size is not the deciding factor. A small company with a specialist, well-documented dataset can be a better fit than a large company with generic records." },
+      { "id": "startups", "q": "Can startups sell their datasets?", "a": "Yes, provided the startup owns the data or holds authority to sell it. Startups that are winding down should contact us before switching systems off or deleting archives." },
+      { "id": "historical", "q": "Can companies sell historical business data?", "a": "Yes. Long, consistent historical records are often among the most valuable datasets we see. We will ask how the data was generated and who owns it today." },
+      { "id": "manufacturing", "q": "Do you purchase manufacturing data?", "a": "Yes — production, machine performance, maintenance, quality-control, inventory and supply-chain records, among others, subject to ownership checks and any equipment-vendor or client restrictions." },
+      { "id": "finance", "q": "Do you purchase financial and accounting data?", "a": "We consider eligible financial business data such as accounting workflows, reporting structures and invoice processes, and transaction data where legally authorised. Personal financial records, bank details and confidential client files require specific legal and contractual review and cannot automatically be sold." },
+      { "id": "healthcare", "q": "Do you purchase healthcare datasets?", "a": "We consider healthcare operational data and, where there is applicable legal authority and appropriate safeguards, research or de-identified datasets. Health information is highly sensitive and every opportunity receives additional review." },
+      { "id": "retail-logistics", "q": "Do you purchase retail and logistics data?", "a": "Yes — product catalogues, inventory, order and returns workflows, shipment records, fleet and warehouse operations and similar records, with customer and driver personal data removed or excluded." },
+      { "id": "multiple", "q": "Can I submit more than one dataset?", "a": "Yes. Submit each distinct dataset separately, or describe several in one submission and we will follow up. Many companies have more than one eligible data asset." }
+    ]
+  },
+  {
+    "category": "Evaluation and price",
+    "items": [
+      { "id": "evaluate", "q": "How do you evaluate data?", "a": "We review the source, provenance, ownership, licensing rights, consent where required, confidentiality, personal and sensitive information, copyright, contractual and geographic restrictions, security, quality, volume, uniqueness and intended use. The process has seven stages, from your submission to secure delivery and payment." },
+      { "id": "price", "q": "How is the purchase price determined?", "a": "Price is negotiated individually. It depends on factors such as uniqueness, industry relevance, quality, completeness, volume, historical depth, recency, structure, provenance, rights, exclusivity, language, potential AI applications, preparation and delivery costs, buyer demand and licensing restrictions. The same quantity of data can have very different value." },
+      { "id": "guarantee", "q": "Do you guarantee a purchase?", "a": "No. Every opportunity is reviewed individually and many submissions will not result in a proposal. Submitting an enquiry does not create a purchase commitment. A purchase is confirmed only by a written agreement signed by authorised representatives of both parties." },
+      { "id": "timeline", "q": "How long does the evaluation process take?", "a": "We aim to acknowledge submissions within two business days. The initial eligibility review usually takes a few weeks; rights, technical and commercial evaluation can take longer depending on the complexity of the dataset and the documents required." },
+      { "id": "not-accepted", "q": "What happens if the dataset is not accepted?", "a": "We will tell you. No rights pass to us, no exclusivity applies and you remain free to use your data as you wish. Where helpful, we may explain what would need to change for a future submission." },
+      { "id": "documents", "q": "What documents may be required?", "a": "Depending on the dataset: evidence of ownership or authority, relevant contracts and licences, privacy notices or consents, data dictionaries and schemas, sample descriptions, and a signed Data Ownership and Rights Declaration. A non-disclosure agreement is normally signed before detailed samples are shared." }
+    ]
+  },
+  {
+    "category": "Exclusivity and agreements",
+    "items": [
+      { "id": "exclusivity", "q": "What is the 24-month exclusivity agreement?", "a": "For qualifying purchases, Muffin Data may offer an exclusive acquisition arrangement. Under it, the seller agrees that the specific dataset identified in the signed purchase agreement will not be sold, licensed, transferred or commercially supplied to another buyer for 24 months from the agreed commencement date." },
+      { "id": "resell", "q": "Can I sell the same dataset to another company after selling it to Muffin Data?", "a": "Not during an agreed exclusivity period. If your signed agreement includes 24-month exclusivity, you may not sell, license, transfer or commercially provide that same purchased dataset to a third party during that period. What happens afterwards — and whether ownership transferred to us — depends on the agreement." },
+      { "id": "scope", "q": "Does the 24-month restriction apply to all my company's data?", "a": "No. It applies only to the specific dataset — the files, records, versions and time periods — identified in the signed agreement. New data created after the sale is not covered unless the agreement expressly includes it. Your general know-how, business processes and other data remain yours to use." },
+      { "id": "start", "q": "When does exclusivity begin?", "a": "Only on the commencement date set out in the signed agreement, usually tied to completion of the purchase and payment conditions. Submitting an enquiry or receiving a proposal never starts an exclusivity period." },
+      { "id": "already-licensed", "q": "What if my dataset has already been licensed?", "a": "Tell us. Existing licences don't automatically rule a dataset out, but they affect what can be offered — for example, exclusivity may not be possible. All prior licences and commitments must be disclosed and addressed in the agreement." },
+      { "id": "non-exclusive", "q": "Can my company discuss a non-exclusive arrangement?", "a": "Yes. Exclusivity is offered for qualifying purchases, not imposed on every deal. Non-exclusive licences can be discussed; they will usually be valued differently." },
+      { "id": "payment", "q": "How does payment work?", "a": "Payment is made according to the price, schedule and conditions set out in the signed purchase agreement — commonly linked to delivery and acceptance of the dataset. We do not advertise fixed prices or payment timelines before terms are agreed." }
+    ]
+  },
+  {
+    "category": "Rights, privacy and confidentiality",
+    "items": [
+      { "id": "own", "q": "Do I need to own the data?", "a": "You must be able to demonstrate ownership, control, licensing authority or other legal permission to provide the dataset. Owning the device, software account, database or premises does not automatically grant rights over every record stored there." },
+      { "id": "personal", "q": "Can I submit data that contains personal information?", "a": "You may describe it in your submission, but please do not upload any personal data through our forms. Datasets containing personal information require applicable legal review and, typically, a lawful basis and robust de-identification. De-identification alone does not resolve every legal issue." },
+      { "id": "confidential", "q": "Is my enquiry confidential?", "a": "We treat submissions as commercially confidential, use them only to evaluate the opportunity and respond to you, and handle them under our Privacy Policy and Data Submission Terms. For detailed discussions we sign a mutual non-disclosure agreement." },
+      { "id": "start-here", "q": "How do I get started?", "a": "Use the Sell Your Data form to describe your company and dataset, or request a data evaluation if you'd like an initial view first. You can also email hello@muffindata.online." }
+    ]
+  }
+]

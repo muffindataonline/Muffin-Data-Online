@@ -1,0 +1,10 @@
+URL,Change (4 Dec 2026),Reason / evidence,Hypothetical example labelled?,Legal review needed?,Status
+/data-buying-companies-usa,"Restored as distinct US seller's guide: compact US table, federal + state checkpoints, contracts, process, US FAQs",78 impressions at ~16.6 before 3 Dec merge; 15% 5-gram overlap with hub (Jaccard 5%),n/a,Yes — US legal checkpoints,"Implemented, not deployed"
+/data-buying-companies,"US card shortened with link; separate Australia, UK and EU/EEA cards; UK/EU/AU FAQ; USA FAQ moved",Market split requested; no query demand for separate AU/UK/EU pages,n/a,Yes — regional checkpoints,"Implemented, not deployed"
+/,"Title 'Muffin Data | We Buy Business Data for AI Training'; new description; H1 'We Buy Business Data for AI Training. From Every Industry, Worldwide.'",Brand query at 27.1; title previously lacked the core service terms,n/a,No,"Implemented, not deployed"
+/insights/how-to-sell-your-company-data,"Expanded ~2x: can you sell, buyer types, sale vs licence, mistakes, startups, worked example, where to start; new title/description; Updated date shown",Top page by impressions (140); queries 'how to sell data to companies' at 61.6,Yes — 'A worked example (hypothetical)',General info disclaimer already shown,"Implemented, not deployed"
+/insights/selling-data-when-closing-a-business,"Expanded: what closing businesses hold, authority in insolvency, closure timeline, illustrative scenario",12 page impressions; query at 25.4,Yes — 'An illustrative scenario (hypothetical)',Yes — insolvency authority wording,"Implemented, not deployed"
+/data-buying-companies-india,FAQ corrected: OpenAI Data Partnerships not accepting submissions,Primary source checked 4 Dec,n/a,No,"Implemented, not deployed"
+/top-paying-companies-for-data,Reviewed: no ranking claimed; figures attributed; link to USA guide added,Brief requirement,n/a,No,"Implemented, not deployed"
+/sell-your-data,No change; recommended next: add a short 'who buys company data' link block and FAQ on sale vs licence,Primary transactional target at ~50,n/a,No,Proposed
+/sell-data-to-ai-companies,No change this round,Flagship rebuilt 3 Dec; let it settle,n/a,No,Monitor

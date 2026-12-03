@@ -1,0 +1,53 @@
+/**
+ * One-off cleanup for the November 2026 relaunch: deletes files retired by the
+ * redesign (valuation calculator, licensing-era pages and unused components).
+ * Run once from the project root:  npm run cleanup
+ * Safe to re-run — missing files are skipped. Empty folders are removed.
+ */
+import { rmSync, existsSync, readdirSync, rmdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const RETIRED = [
+  "docs/CALCULATOR_METHODOLOGY.md",
+  "src/components/calculator/NumberSlider.jsx",
+  "src/components/calculator/Segmented.jsx",
+  "src/components/calculator/ValuationCalculator.jsx",
+  "src/components/sections/DeidentifyDemo.jsx",
+  "src/config/calculator.config.js",
+  "src/config/seo.js",
+  "src/content/evidence.json",
+  "src/content/licensing.js",
+  "src/content/pages.json",
+  "src/lib/calculator.js",
+  "src/lib/format.js",
+  "src/pages/CalculatorPage.jsx",
+  "src/pages/DataWeLicense.jsx",
+  "src/pages/ForAiLabs.jsx",
+  "src/pages/GetAQuote.jsx",
+  "src/pages/HowLicensingWorks.jsx",
+  "src/pages/ReferACompany.jsx",
+  "src/pages/Trust.jsx",
+  "src/pages/legal/Disclaimer.jsx",
+  "src/pages/partnership/AcquiredDormant.jsx",
+  "src/pages/partnership/ClosingCompanies.jsx",
+  "src/pages/partnership/OperatingCompanies.jsx",
+  "src/pages/partnership/PartnershipTemplate.jsx",
+  "src/pages/trust/DataRightsIndia.jsx",
+  "src/pages/trust/DeidentificationStandard.jsx",
+  "src/pages/trust/LicenceTerms.jsx",
+  "src/pages/trust/TrustDoc.jsx",
+  "tests/calculator.test.js"
+];
+
+let removed = 0;
+for (const f of RETIRED) {
+  const p = join(root, f);
+  if (existsSync(p)) { rmSync(p); removed++; console.log("removed", f); }
+}
+for (const dir of ["src/components/calculator", "src/pages/partnership", "src/pages/trust", "src/components/illustrations"]) {
+  const p = join(root, dir);
+  if (existsSync(p) && readdirSync(p).length === 0) { rmdirSync(p); console.log("removed empty folder", dir); }
+}
+console.log(`✓ ${removed} retired file(s) removed`);

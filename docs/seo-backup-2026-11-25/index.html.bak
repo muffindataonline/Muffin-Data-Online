@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <script src="/js-flag.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--SEO:START-->
+    <title>Muffin Data | We Buy Business Data Worldwide</title>
+    <meta name="description" content="Muffin Data buys eligible business data from companies worldwide across manufacturing, finance, healthcare, technology, retail, logistics and other industries. Submit your data for evaluation." />
+    <link rel="canonical" href="https://muffindata.online/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Muffin Data | We Buy Business Data Worldwide" />
+    <meta property="og:description" content="We buy business data. From every industry. Across the globe. Submit your data for evaluation." />
+    <meta property="og:url" content="https://muffindata.online/" />
+    <meta name="twitter:title" content="Muffin Data | We Buy Business Data Worldwide" />
+    <meta name="twitter:description" content="We buy business data. From every industry. Across the globe. Submit your data for evaluation." />
+    <!--SEO:END-->
+    <meta property="og:site_name" content="Muffin Data" />
+    <meta property="og:locale" content="en_GB" />
+    <meta property="og:image" content="https://muffindata.online/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Muffin Data — we buy business data" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://muffindata.online/og-image.png" />
+    <meta name="theme-color" content="#1a1a1a" />
+    <!-- Google Search Console: paste your verification tag here if you verify by HTML tag (DNS verification is recommended instead). -->
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <link rel="manifest" href="/site.webmanifest" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Muffin Data buys eligible business data from companies worldwide. Forms require JavaScript — or email hello@muffindata.online.</noscript>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

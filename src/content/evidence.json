@@ -1,0 +1,20 @@
+[
+  {
+    "source": "MIT Technology Review",
+    "date": "October 2026",
+    "summary": "Reports on a new industry that sells defunct startups' emails, chats and documents to AI labs and other model builders.",
+    "url": "https://www.technologyreview.com/2026/10/13/1145755/ai-labs-buying-data-from-dead-startups-to-train-models/"
+  },
+  {
+    "source": "Slashdot, citing Forbes",
+    "date": "April 2026",
+    "summary": "SimpleClosure, a US company that helps startups shut down, said it had processed around 100 workplace-data deals with AI buyers in a year.",
+    "url": "https://yro.slashdot.org/story/26/04/18/014244/shuttered-startups-are-selling-old-slack-chats-emails-to-ai-companies"
+  },
+  {
+    "source": "heise online",
+    "date": "2026",
+    "summary": "Reports that archives of chat messages, email and source code from wound-up companies typically sell for five- to six-figure sums.",
+    "url": "https://heise.de/-11262202"
+  }
+]

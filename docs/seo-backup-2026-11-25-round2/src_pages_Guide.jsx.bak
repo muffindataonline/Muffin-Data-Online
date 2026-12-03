@@ -1,0 +1,111 @@
+import { Link, useLocation } from "react-router-dom";
+import { ArrowRight, ShieldCheck } from "lucide-react";
+import { PageHero } from "@/components/ui/PageHero";
+import { Button } from "@/components/ui/Button";
+import { Reveal } from "@/components/ui/Reveal";
+import { SectionHeading } from "@/components/ui/SectionHeading";
+import { CheckList } from "@/components/ui/CheckList";
+import { FaqList } from "@/components/sections/FaqList";
+import { FinalCta } from "@/components/sections/FinalCta";
+import { PurchaseNotice } from "@/components/sections/PurchaseNotice";
+import { guideByPath } from "@/content/guides";
+import NotFound from "./NotFound";
+
+/** One template for the SEO guide pages: all copy lives in src/content/guides.js. */
+export default function Guide() {
+  const { pathname } = useLocation();
+  const g = guideByPath(pathname.replace(/\/+$/, ""));
+  if (!g) return <NotFound />;
+  const slug = g.path.slice(1);
+  const faqs = g.faqs.map((f, i) => ({ ...f, id: `${slug}-faq-${i + 1}` }));
+
+  return (
+    <>
+      <PageHero
+        crumb={g.crumb}
+        parent={g.parent}
+        eyebrow={g.eyebrow}
+        title={<>{g.title} <span className="text-gold-deep">{g.titleAccent}</span></>}
+        intro={g.intro.map((p, i) => <p key={i} className={i ? "mt-4" : ""}>{p}</p>)}
+      >
+        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          <Button to={g.cta.to} arrow>{g.cta.label}</Button>
+          <Button to="/sell-your-data" variant="light">Sell your data</Button>
+        </div>
+        <p className="mt-6 flex max-w-xl gap-2.5 text-[13px] leading-relaxed text-white/50">
+          <ShieldCheck aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
+          The initial assessment uses high-level information only. No raw files, credentials or confidential records are needed to start.
+        </p>
+      </PageHero>
+
+      {g.sections.map((s) => (
+        <section key={s.title} className={`section ${s.bg === "paper" ? "border-y border-line bg-paper" : ""}`}>
+          <div className="container-x">
+            <SectionHeading eyebrow={s.eyebrow} title={s.title} />
+            {s.paras && (
+              <Reveal className="mt-6 max-w-3xl space-y-5 text-[17px] leading-relaxed text-ink/80">
+                {s.paras.map((p) => <p key={p.slice(0, 32)}>{p}</p>)}
+              </Reveal>
+            )}
+            {s.list && <Reveal className="mt-8 max-w-5xl"><CheckList items={s.list} cols={s.cols ?? 1} variant={s.variant ?? "check"} /></Reveal>}
+            {s.cards && (
+              <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {s.cards.map((c, i) => (
+                  <Reveal as="li" key={c.t} delay={(i % 3) * 0.04} className="card h-full p-6">
+                    <h3 className="font-sans text-[16px] font-semibold tracking-normal">{c.t}</h3>
+                    <p className="mt-2 text-sm leading-relaxed text-muted">{c.d}</p>
+                  </Reveal>
+                ))}
+              </ul>
+            )}
+            {s.note && <p className="mt-6 max-w-3xl text-sm text-muted">{s.note}</p>}
+            {s.links && (
+              <ul className="mt-7 flex flex-wrap gap-x-6 gap-y-2">
+                {s.links.map(([label, to]) => (
+                  <li key={to}><Link to={to} className="inline-flex items-center gap-1.5 text-[15px] font-semibold hover:text-gold-deep">{label} <ArrowRight aria-hidden className="h-4 w-4" /></Link></li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      ))}
+
+      {/* FAQ + CTA band, with reassurance next to the call to action */}
+      <section className="section border-t border-line">
+        <div className="container-x grid gap-12 lg:grid-cols-[1fr_2fr]">
+          <div>
+            <p className="eyebrow mb-4">Frequently asked questions</p>
+            <h2 className="text-[2rem] leading-[1.1] sm:text-5xl">Common questions</h2>
+            <div className="mt-8"><Button to={g.cta.to} arrow>{g.cta.label}</Button></div>
+            <p className="mt-4 text-sm text-muted">A high-level description is enough to begin. An enquiry does not guarantee acceptance, purchase, valuation or payment.</p>
+          </div>
+          <div>
+            <FaqList items={faqs} />
+            <PurchaseNotice className="mt-8" />
+          </div>
+        </div>
+      </section>
+
+      {g.related && (
+        <nav aria-label="Related pages" className="border-t border-line bg-paper">
+          <div className="container-x flex flex-col gap-4 py-8 md:flex-row md:items-center">
+            <p className="mono-label text-muted">Related</p>
+            <ul className="flex flex-wrap gap-x-6 gap-y-2">
+              {g.related.map(([label, to]) => (
+                <li key={to}><Link to={to} className="inline-flex items-center gap-1.5 text-[15px] font-semibold hover:text-gold-deep">{label} <ArrowRight aria-hidden className="h-4 w-4" /></Link></li>
+              ))}
+            </ul>
+          </div>
+        </nav>
+      )}
+
+      <FinalCta
+        title="Explore a data partnership."
+        text="Tell us what type of business data your organization owns or is authorized to license. Start with a high-level overview so our team can review whether there may be a fit."
+        cta={g.cta.label}
+        to={g.cta.to}
+        secondary={false}
+      />
+    </>
+  );
+}

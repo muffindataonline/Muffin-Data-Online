@@ -1,0 +1,75 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "muffin-data",
+	"main": "worker/index.js",
+	"compatibility_date": "2025-09-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"observability": {
+		"enabled": true
+	},
+	// Built, fully prerendered site. run_worker_first = API + retired URLs (301s in shared/redirects.js).
+	//  Unknown URLs get dist/404.html with HTTP 404;
+	// every route has its own static /<route>/index.html (React hydrates it).
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"not_found_handling": "404-page",
+		"html_handling": "drop-trailing-slash",
+		"run_worker_first": [
+			"/api/*",
+			"/calculator",
+			"/how-licensing-works",
+			"/data-we-license",
+			"/get-a-quote",
+			"/operating-companies",
+			"/acquired-dormant-companies",
+			"/closing-companies",
+			"/trust",
+			"/de-identification-standard",
+			"/data-rights-india",
+			"/licence-terms",
+			"/for-ai-labs",
+			"/refer-a-company",
+			"/disclaimer",
+			"/data-protection",
+			"/referrals",
+			"/join",
+			"/privacy",
+			"/terms"
+		]
+	},
+	// Custom domains — DNS must be on Cloudflare (nameservers moved from Hostinger).
+	"routes": [
+		{
+			"pattern": "muffindata.online",
+			"custom_domain": true
+		},
+		{
+			"pattern": "www.muffindata.online",
+			"custom_domain": true
+		}
+	],
+	// Run `npx wrangler d1 create muffin-data-db` and paste the database_id here.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "muffin-data-db",
+			"database_id": "bb4e8244-e1c6-4f69-8a8e-1132e05ee47f",
+			"migrations_dir": "migrations"
+		},
+		{
+			"binding": "muffin_data_db",
+			"database_name": "muffin-data-db",
+			"database_id": "bb4e8244-e1c6-4f69-8a8e-1132e05ee47f",
+			"remote": true
+		}
+	],
+	// Non-secret config. Secrets (RESEND_API_KEY, IP_SALT) are set with `wrangler secret put`.
+	"vars": {
+		"MAIL_FROM": "Muffin Data <noreply@muffindata.online>",
+		"MAIL_TO": "hello@muffindata.online",
+		"ALLOWED_ORIGINS": "https://muffindata.online,https://www.muffindata.online,http://localhost:5173,http://localhost:8787"
+	}
+}

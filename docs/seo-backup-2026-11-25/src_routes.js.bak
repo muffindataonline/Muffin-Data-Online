@@ -1,0 +1,40 @@
+/**
+ * All routes in one place. The browser lazy-loads each page (code splitting);
+ * the build-time prerenderer (src/entry-server.jsx) loads them all up front.
+ * The home page ("/") is rendered eagerly by App.jsx.
+ */
+import { INDUSTRIES } from "@/content/industries";
+import { ARTICLES } from "@/content/insights";
+
+const industryDetail = () => import("@/pages/IndustryDetail");
+const article = () => import("@/pages/Article");
+
+export const ROUTES = [
+  // Sell your data
+  { path: "/sell-your-data", load: () => import("@/pages/SellYourData") },
+  { path: "/get-a-data-evaluation", load: () => import("@/pages/GetEvaluation") },
+  { path: "/what-data-we-buy", load: () => import("@/pages/WhatDataWeBuy") },
+  { path: "/how-it-works", load: () => import("@/pages/HowItWorks") },
+  { path: "/data-acquisition-policy", load: () => import("@/pages/DataAcquisitionPolicy") },
+  { path: "/exclusivity-agreement", load: () => import("@/pages/ExclusivityAgreement") },
+  // Industries & global
+  { path: "/industries", load: () => import("@/pages/Industries") },
+  ...INDUSTRIES.map((i) => ({ path: `/industries/${i.slug}`, load: industryDetail })),
+  { path: "/global-data-acquisition", load: () => import("@/pages/GlobalDataAcquisition") },
+  // Partnerships
+  { path: "/data-partners", load: () => import("@/pages/DataPartners") },
+  { path: "/ai-developers", load: () => import("@/pages/AiDevelopers") },
+  // Company & resources
+  { path: "/trust-governance", load: () => import("@/pages/TrustGovernance") },
+  { path: "/about", load: () => import("@/pages/About") },
+  { path: "/insights", load: () => import("@/pages/Insights") },
+  ...ARTICLES.map((a) => ({ path: `/insights/${a.slug}`, load: article })),
+  { path: "/faq", load: () => import("@/pages/Faq") },
+  { path: "/contact", load: () => import("@/pages/Contact") },
+  // Legal
+  { path: "/privacy-policy", load: () => import("@/pages/legal/Privacy") },
+  { path: "/terms-of-use", load: () => import("@/pages/legal/Terms") },
+  { path: "/data-submission-terms", load: () => import("@/pages/legal/DataSubmissionTerms") },
+  { path: "/cookie-policy", load: () => import("@/pages/legal/CookiePolicy") },
+];
+export const loadNotFound = () => import("@/pages/NotFound");

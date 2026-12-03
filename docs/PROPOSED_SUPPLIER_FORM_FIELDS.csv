@@ -1,0 +1,21 @@
+Field,Purpose,Type,Required/optional,Validation,Personal-data implications,Existing equivalent,Destination,Migration required?,Recommendation
+Company name,Identify the organisation,text,Required,1–160 chars,Business data,"company (sell, evaluation)",submissions.company,No,Keep
+Company website,Verify the organisation,url,Optional,"Valid domain, ≤200",Business data,website,payload,No,Keep
+Country,Jurisdiction and transfer checks,select (country list),Required,From list,Business data,country,submissions.country,No,Keep
+Contact person's name,Who to reply to,text,Required,2–120 chars,Personal data,fullName,submissions.full_name,No,Keep
+Business email,Reply channel; filters spam,email,Required,Valid email; free webmail rejected,Personal data (work email),email,submissions.email,No,Keep
+Phone,Optional call-back,tel,Optional (currently required on Sell form),+country code,Personal data,phone,payload,No,Make optional (data minimisation)
+Designation,Authority context,text,Optional (currently required on Sell form),≤120,Personal data,designation,payload,No,Make optional
+Dataset title or category,Route to the right evaluator,select + optional short title,Required,Category from DATA_CATEGORIES; title ≤120,None if no personal data in title,dataTypes / dataCategory,payload,No (optional new column dataset_category for reporting),Add short title; keep category
+Industry / domain,Sector fit,select + optional text,Required (industry) / optional (domain),From list; ≤160,Business data,"industry, businessDomain",submissions.industry,No,Keep
+Approximate size / volume,Commercial sizing,text,Required,"≤200; hint: 'e.g. 2M records, 40k documents'",None,volume,payload,No,Keep; add hint
+Data format,Technical fit,multi-select,Required,From DATA_FORMATS,None,formats / format,payload,No,Keep
+Coverage period,Historical depth,text (from–to),Required,≤120,None,dateRange / period,payload,No,Keep
+Geographic coverage,Transfer and localisation checks,multi-select (countries/regions),Optional,From list,None,— (new),payload,No (optional column later),Add
+Ownership / licensing authority,Rights screening,select,Required,From OWNERSHIP / AUTHORITY,Commercially sensitive,"ownsData, authorityToSell, rightsConfirmation",payload,No,Keep
+Existing third-party restrictions,Rights screening,select (yes/no/not sure) + optional note,Required (select),≤500 for note,Commercially sensitive,"contractualRestrictions, previouslyLicensed",payload,No,Keep; add optional note
+Arrangement sought (sale / licence / other),Deal structure,select,Required,From COMMERCIAL_ARRANGEMENTS,None,commercialArrangement,payload,No,Keep
+Contains personal data?,Triage for privacy review,select (yes/no/not sure),Required,From YES_NO_UNSURE,Indicator only — no personal data itself,personalInfo,payload,No,Keep
+High-level description,Context,textarea,"Optional (currently required, min 40 chars)","≤2000; hint: no personal data, credentials or confidential records",Risk of confidential content,description,payload,No,Make shorter & optional on Evaluation; keep required on Sell for quality — founder decision
+Privacy notice acknowledgement,Show the notice was presented,checkbox,Required,Must be true,Record of acknowledgement (not consent for all purposes),consent,payload,No (optional column consent_version),Keep; record notice version
+Data submission terms acknowledgement,Enquiry ≠ sale,checkbox,Required (Sell),Must be true,—,submissionTerms,payload,No,Keep

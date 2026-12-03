@@ -1,0 +1,110 @@
+/**
+ * Insights articles. Plain data so the prerenderer can emit Article schema.
+ * Each article: slug, title, metaTitle, description, date (ISO), readMins, category, body sections.
+ */
+export const ARTICLES = [
+  {
+    slug: "how-to-sell-your-company-data",
+    title: "How to sell your company's data: a practical guide for business owners",
+    metaTitle: "How to Sell Your Company's Data — A Practical Guide | Muffin Data",
+    description: "A step-by-step guide to selling business data: identifying eligible assets, checking rights, preparing documentation and understanding purchase agreements.",
+    date: "2026-11-23",
+    readMins: 7,
+    category: "Selling data",
+    sections: [
+      { p: ["Most companies don't think of their records as something they could sell. Yet years of operations leave behind structured, specialist information that AI developers and data buyers increasingly need. Turning that into a commercial opportunity is possible — but it rewards preparation."] },
+      { h: "1. Map what you actually have", p: ["Start with an inventory, not a valuation. List the systems your company has used — ERP, CRM, ticketing, maintenance, document management, spreadsheets — and what each contains. Note the date range, approximate volume and format.", "Linked records are worth flagging. A ticket that connects to a product, a fix and a customer-satisfaction score tells a richer story than any one of those records alone."] },
+      { h: "2. Work out who owns it", p: ["Ownership is the question that decides everything else. Data your company generated about its own operations is usually the simplest. Data your clients gave you, content licensed from third parties, and anything containing personal information need closer review.", "Look at customer contracts, supplier agreements, software terms of service and privacy notices. Some equipment vendors and platforms reserve rights over data generated on their systems."] },
+      { h: "3. Identify the restrictions", p: ["Personal data, health information, financial records, employee records, confidential client material and regulated or export-controlled information all carry restrictions. Being upfront about them doesn't end a conversation — it lets a buyer assess what is feasible and design around it."] },
+      { h: "4. Prepare documentation, not raw data", p: ["You don't need to send data to start. A clear description, a schema or data dictionary, and an explanation of how the data was generated are usually enough for an initial assessment. Never upload raw personal or confidential data to a public form."] },
+      { h: "5. Understand the agreement", p: ["A serious buyer will put the deal in writing. Check that the agreement precisely identifies the dataset, states whether ownership transfers or a licence is granted, sets out the price and payment conditions, and defines any exclusivity — including when it starts and exactly what it covers.", "Take independent legal advice before signing. A well-drafted agreement protects both sides."] },
+    ],
+  },
+  {
+    slug: "what-determines-the-value-of-business-data",
+    title: "What determines the value of your company's data?",
+    metaTitle: "What Determines the Value of Business Data? | Muffin Data",
+    description: "Uniqueness, quality, rights, exclusivity and demand: the factors that decide what a business dataset is worth — and why volume alone rarely does.",
+    date: "2026-11-23",
+    readMins: 6,
+    category: "Valuation",
+    sections: [
+      { p: ["Two companies can hold the same number of records and receive very different offers. Data value is multi-dimensional, and understanding the factors helps you set realistic expectations."] },
+      { h: "Uniqueness and relevance", p: ["Data that cannot easily be obtained elsewhere — specialist industrial logs, regional languages, rare events — commands more interest than generic records. Relevance to current AI applications matters too: a dataset that teaches a capability developers are actively building is more valuable than one they don't need."] },
+      { h: "Quality, completeness and structure", p: ["Consistent identifiers, few gaps, documented fields and stable formats reduce the cost of preparing data. Poorly structured data is not worthless, but the preparation cost is reflected in the price."] },
+      { h: "Historical depth and recency", p: ["Long histories show change over time and capture rare events. Recent data reflects current practice. The best datasets often combine both."] },
+      { h: "Provenance and rights", p: ["A buyer has to be confident the data was collected lawfully and that the seller can grant the rights being sold. Clear provenance increases value; uncertain rights can reduce it to zero."] },
+      { h: "Exclusivity", p: ["A dataset that the buyer can use exclusively for a period is generally worth more than one that is also available to competitors. That is why exclusive arrangements and their scope are negotiated carefully."] },
+      { h: "Costs and demand", p: ["Preparation, de-identification and secure delivery all cost money, and market demand changes over time. A fair price reflects both."] },
+      { p: ["This is why responsible buyers don't publish fixed price lists or instant valuation tools. Each dataset is evaluated on its own merits."] },
+    ],
+  },
+  {
+    slug: "data-exclusivity-explained",
+    title: "Data exclusivity explained: what a 24-month exclusive agreement means for sellers",
+    metaTitle: "Data Exclusivity Explained — 24-Month Exclusive Agreements | Muffin Data",
+    description: "What exclusivity covers, when it starts, what it does not restrict, and the questions every seller should ask before agreeing to an exclusive data sale.",
+    date: "2026-11-23",
+    readMins: 6,
+    category: "Agreements",
+    sections: [
+      { p: ["Exclusivity is one of the most important terms in a data purchase. Done well, it gives the buyer commercial certainty and the seller a clearly defined deal. Done badly, it can restrict a business far more than intended."] },
+      { h: "What exclusivity means", p: ["In an exclusive data acquisition, the seller agrees not to sell, license, transfer or otherwise commercially supply the specific purchased dataset to anyone else for a defined period — at Muffin Data, typically 24 months."] },
+      { h: "What it should cover — precisely", p: ["A good agreement identifies the exact files, records, versions and time periods covered. Vague language such as 'all data relating to the business' should be avoided. Exclusivity should attach to the purchased dataset, not to your company as a whole."] },
+      { h: "When it starts", p: ["Exclusivity should begin on a commencement date written into the signed agreement, ideally tied to completion of the purchase and payment conditions. An enquiry, evaluation or proposal should never start the clock."] },
+      { h: "What it should not restrict", p: ["New data you create after the sale, your general know-how and business processes, information you independently generate, and data outside the agreed scope should remain yours to use unless the agreement expressly says otherwise. Mandatory legal disclosures must always remain possible."] },
+      { h: "Questions to ask", p: ["Does ownership transfer, or is it an exclusive licence? What happens at the end of the period? How are updates handled? What are the remedies for breach? Are existing licences carved out? Is the restriction enforceable where you operate?", "Exclusivity terms interact with competition, contract and intellectual property law, which vary by country. Both parties should take legal advice."] },
+    ],
+  },
+  {
+    slug: "data-rights-before-you-sell",
+    title: "Data rights before you sell: ownership, consent and the records you can't sell",
+    metaTitle: "Data Rights Before You Sell — Ownership and Consent | Muffin Data",
+    description: "Owning a server doesn't mean owning every record on it. How personal data, client confidentiality and third-party content affect what you can sell.",
+    date: "2026-11-23",
+    readMins: 5,
+    category: "Data rights",
+    sections: [
+      { p: ["The most common misunderstanding we see is the assumption that if data sits on a company's systems, the company can sell it. Rights over data are more nuanced than that."] },
+      { h: "Possession is not ownership", p: ["Owning the device, database, software account or premises does not automatically grant rights over every record stored there. Customer messages, client files, licensed content and employee information may all be stored by you but controlled by others."] },
+      { h: "Records that need special care", p: ["Customer messages (including WhatsApp and chat conversations), client financial records, medical records, employee and candidate information, personal financial data, third-party copyrighted documents, confidential business records, government or restricted records, and licensed third-party content all require specific review."] },
+      { h: "De-identification helps — but isn't a cure-all", p: ["Removing names and identifiers reduces risk, but it does not resolve every legal issue. Contracts may prohibit use regardless, re-identification may remain possible, and some laws regulate de-identified data too."] },
+      { h: "What makes a clean dataset", p: ["Data your business generated about its own operations, documented processes you created, and content you authored or commissioned with full rights are usually the most straightforward assets to sell. Being clear about the rest makes the evaluation faster and the deal safer."] },
+    ],
+  },
+  {
+    slug: "why-ai-developers-need-business-data",
+    title: "Why AI developers need real business data",
+    metaTitle: "Why AI Developers Need Real Business Data | Muffin Data",
+    description: "AI is moving from answering questions to doing work. That needs real operational records, which is why business data is now a commercial asset.",
+    date: "2026-11-23",
+    readMins: 5,
+    category: "AI training data",
+    sections: [
+      { p: ["Early AI systems learned largely from public text. The next generation is expected to do work: reconcile accounts, schedule maintenance, resolve tickets, process claims. That requires a different kind of training data."] },
+      { h: "Work happens inside companies", p: ["How a quality engineer investigates a defect, how a dispatcher re-routes a delayed shipment, how an accountant categorises an unusual expense — this knowledge rarely appears on the public web. It lives in operational records."] },
+      { h: "Synthetic data has limits", p: ["Simulated data is useful, but it reflects the assumptions of whoever generated it. Real records capture exceptions, edge cases and messy reality — exactly what models struggle with."] },
+      { h: "Evaluation needs real cases too", p: ["Beyond training, developers need realistic test sets to evaluate whether AI agents can handle real tasks. Workflow and evaluation data from genuine operations is valuable for that purpose."] },
+      { h: "Responsibility is part of value", p: ["AI developers increasingly require clear provenance and rights. Data sourced responsibly — from owners who can grant the rights — is worth more than data with uncertain origins."] },
+    ],
+  },
+  {
+    slug: "selling-data-when-closing-a-business",
+    title: "Closing or restructuring? Don't delete your data before considering its value",
+    metaTitle: "Selling Data When Closing or Restructuring a Business | Muffin Data",
+    description: "Closing or restructuring? Before you delete years of records, check what your company data may be worth and how a data sale could fit.",
+    date: "2026-11-23",
+    readMins: 4,
+    category: "Selling data",
+    sections: [
+      { p: ["When a company winds down, subscriptions are cancelled and archives deleted to save cost. Sometimes that is necessary. But years of operational records may have value that is lost forever once systems are switched off."] },
+      { h: "Check before you delete", p: ["Retention laws may require you to keep some records anyway. Before deleting the rest, take an inventory of what exists and consider whether any of it could be eligible for sale."] },
+      { h: "Who has authority?", p: ["In a closure, authority over company assets may sit with directors, shareholders, an administrator, liquidator or acquirer. A buyer will need to confirm who can sign."] },
+      { h: "Personal data still matters", p: ["A company's closure does not remove obligations to customers and employees. Personal data must still be handled lawfully, which usually means exclusion or robust de-identification."] },
+      { h: "Talk early", p: ["Evaluation takes time. Contacting a buyer before systems are shut down keeps options open and avoids rushed decisions."] },
+    ],
+  },
+];
+
+export const articleBySlug = (slug) => ARTICLES.find((a) => a.slug === slug);
+export const articlePath = (slug) => `/insights/${slug}`;

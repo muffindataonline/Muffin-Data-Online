@@ -1,0 +1,20 @@
+Field,Purpose,Type,Required/optional,Validation,Personal-data implications,Existing equivalent,Destination,Migration required?,Recommendation
+Company name,Identify the buyer,text,Required,1–160,Business data,organisation,submissions.company,No,Keep
+Company website,Verify the buyer,url,Optional (recommend Required for buyers),Valid domain,Business data,website,payload,No,Consider required
+Country,"Jurisdiction, sanctions and transfer checks",select,Required,From list,Business data,country,submissions.country,No,Keep
+Contact person's name,Reply,text,Required,2–120,Personal data,fullName,submissions.full_name,No,Keep
+Business email,Reply; filters spam,email,Required,Free webmail rejected,Personal data,email,submissions.email,No,Keep
+Role,Decision authority,text,Optional,≤120,Personal data,role,payload,No,Keep
+Industry,Sector of the buyer,select,Required,From INDUSTRY_OPTIONS,Business data,— (domains = data domains),submissions.industry,"No (column exists, currently empty for this form)",Add
+Dataset category required,Matching,multi-select,Required,From DATA_CATEGORIES,None,modalities / domains (partial),payload,No,Add
+Intended use,Permitted-use and risk screening,select (training / evaluation / fine-tuning / analytics / other) + optional note,Required,From list; note ≤500,May be commercially confidential,— (new),payload,No,Add
+Preferred format,Delivery planning,multi-select,Optional,From DATA_FORMATS,None,— (new),payload,No,Add
+Approximate volume,Sizing,text,Optional,≤200,None,volume,payload,No,Keep
+Coverage period,Historical requirement,text,Optional,≤120,None,— (new),payload,No,Add
+Geographic coverage,Sourcing and localisation,multi-select,Optional,From list,None,— (new),payload,No,Add
+Required delivery timeline,Prioritisation,select,Required,From AI_TIMELINES,None,timeline,payload,No,Keep
+Budget range,Commercial qualification,select of broad bands,Optional,From list; never required,Commercially confidential,— (new),payload,No,Add as optional only
+Compliance or provenance requirements,Rights standards the buyer needs,textarea,Optional,≤1000,May be confidential,— (new),payload,No,Add
+Licensing model,Exclusive / non-exclusive,select,Required,From AI_LICENSING_MODELS,None,licensingModel,payload,No,Keep
+Detailed requirements,Context,textarea,Required,30–4000; hint: no personal data,Risk of confidential content,requirements,payload,No,Keep
+Privacy notice acknowledgement,Notice presented,checkbox,Required,Must be true,Record of acknowledgement,consent,payload,No,Keep
