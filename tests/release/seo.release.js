@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { PAGES } from "@/content/pages";
+import { PAGES } from "@/content/pages.js";
 import { ROUTES } from "@/routes";
 import { REDIRECTS } from "../../shared/redirects";
 import { canonicalRedirect, CANONICAL_ORIGIN as W } from "../../shared/canonical";

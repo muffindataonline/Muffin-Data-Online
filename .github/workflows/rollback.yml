@@ -1,0 +1,62 @@
+# Manual rollback to an earlier Worker version. No rebuild: Cloudflare keeps every uploaded version.
+# Actions -> Rollback -> Run workflow. Production rollbacks wait for the "production" approval.
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to roll back
+        type: choice
+        options: [production, staging, development]
+        required: true
+      version_id:
+        description: Worker version ID to restore (blank = the version before the current one)
+        type: string
+        required: false
+      reason:
+        description: Why
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Roll back ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Roll back
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+          TARGET: ${{ inputs.environment }}
+          VERSION_ID: ${{ inputs.version_id }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          case "$TARGET" in
+            development) CONFIG=wrangler.dev.jsonc; HOST=dev.muffindata.online ;;
+            staging)     CONFIG=wrangler.staging.jsonc; HOST=staging.muffindata.online ;;
+            production)  CONFIG=wrangler.jsonc; HOST=www.muffindata.online ;;
+          esac
+          node scripts/check-envs.mjs --env="$TARGET"
+          echo "Before:"; npx --no-install wrangler deployments status --config "$CONFIG"
+          npx --no-install wrangler rollback ${VERSION_ID:+"$VERSION_ID"} --config "$CONFIG" --message "$REASON (by $GITHUB_ACTOR, run $GITHUB_RUN_ID)" --yes
+          echo "After:"; npx --no-install wrangler deployments status --config "$CONFIG"
+          sleep 15
+          echo "Live release:"; curl -sS "https://$HOST/release.json?ci=$(date +%s)" || echo "(this version predates /release.json)"

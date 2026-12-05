@@ -1,0 +1,51 @@
+{
+	// DEVELOPMENT Worker: https://dev.muffindata.online
+	// Deployed by .github/workflows/development.yml from the `develop` branch. Same Worker code and the same
+	// dist/ as production; only this file differs. See docs/DEPLOYMENT.md.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "muffin-data-dev",
+	"main": "worker/index.js",
+	"compatibility_date": "2025-09-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"observability": {
+		"enabled": true
+	},
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"not_found_handling": "404-page",
+		"html_handling": "drop-trailing-slash",
+		"run_worker_first": true
+	},
+	// Custom domain on the existing muffindata.online zone. Cloudflare creates the DNS record for
+	// dev.muffindata.online on first deploy; the production records (apex + www) are not touched.
+	"routes": [
+		{
+			"pattern": "dev.muffindata.online",
+			"custom_domain": true
+		}
+	],
+	"workers_dev": false,
+	"preview_urls": false,
+	// Its OWN database — never the production one. Create it once with:
+	//   npx wrangler d1 create muffin-data-db-dev
+	// and paste the database_id it prints below. CI applies migrations/ to it on every deploy.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "muffin-data-db-dev",
+			"database_id": "2807f35d-243a-4e3d-b32f-c879310dbd8b",
+			"migrations_dir": "migrations"
+		}
+	],
+	// APP_ENV turns on (worker/index.js): noindex headers, Disallow-all robots.txt, no email.
+	// Do not set RESEND_API_KEY on this Worker. IP_SALT is optional.
+	"vars": {
+		"APP_ENV": "development",
+		"MAIL_FROM": "Muffin Data <noreply@muffindata.online>",
+		"MAIL_TO": "hello@muffindata.online",
+		"ALLOWED_ORIGINS": "https://dev.muffindata.online"
+	}
+}

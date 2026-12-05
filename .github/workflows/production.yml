@@ -1,0 +1,141 @@
+# PRODUCTION: runs when an approved staging -> main pull request is merged.
+# Does NOT build. It deploys the exact release that passed staging (same git tree, same SHA-256),
+# only after the "production" environment approval, to the existing `muffin-data` Worker.
+# If the post-deploy checks fail, it rolls back to the previous Worker version automatically.
+name: Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Find the staging-tested release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.find.outputs.tree }}
+      staging_run_id: ${{ steps.find.outputs.staging_run_id }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Approval gate (PRODUCTION_APPROVERS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVERS: ${{ vars.PRODUCTION_APPROVERS }}
+        run: bash scripts/ci/check-approval.sh staging
+      - name: Locate release
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TREE="$(git rev-parse 'HEAD^{tree}')"
+          RUN="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="deployed-staging-$TREE" -f per_page=20 \
+            --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty')"
+          if [ -z "$RUN" ]; then
+            echo "::error::No successful staging deployment found for tree ${TREE:0:12}. Production only accepts code that passed staging. Merge staging into main without extra changes."
+            exit 1
+          fi
+          echo "tree=$TREE" >> "$GITHUB_OUTPUT"
+          echo "staging_run_id=$RUN" >> "$GITHUB_OUTPUT"
+          echo "Release ${TREE:0:12} from staging run $RUN"
+
+  deploy:
+    name: Deploy to production
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production # required reviewer = final owner approval
+      url: https://www.muffindata.online
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Wrangler (no build)
+        run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: deployed-staging-${{ needs.resolve.outputs.tree }}
+          run-id: ${{ needs.resolve.outputs.staging_run_id }}
+          github-token: ${{ github.token }}
+          path: .upstream
+      - name: Read staging record
+        id: record
+        run: |
+          jq . .upstream/deployment.json
+          [ "$(jq -r .environment .upstream/deployment.json)" = staging ] || { echo "::error::not a staging record"; exit 1; }
+          echo "build_run_id=$(jq -r .build_run_id .upstream/deployment.json)" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(jq -r .sha256 .upstream/deployment.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ needs.resolve.outputs.tree }}
+          run-id: ${{ steps.record.outputs.build_run_id }}
+          github-token: ${{ github.token }}
+          path: .artifact
+      - name: Verify release checksum against the staging deployment
+        id: verify
+        env:
+          TREE: ${{ needs.resolve.outputs.tree }}
+          EXPECTED_SHA256: ${{ steps.record.outputs.sha256 }}
+        run: bash scripts/ci/verify-release.sh .artifact
+      - name: Deploy to muffin-data (production)
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TREE: ${{ needs.resolve.outputs.tree }}
+          SHA256: ${{ steps.verify.outputs.sha256 }}
+          COMMIT: ${{ steps.verify.outputs.commit }}
+          RUN_ID: ${{ github.run_id }}
+        run: bash scripts/ci/deploy.sh production
+      - name: Verify https://www.muffindata.online
+        id: smoke
+        run: bash scripts/ci/smoke-test.sh production "${{ needs.resolve.outputs.tree }}"
+      - name: Roll back on failed verification
+        if: failure() && steps.deploy.outcome == 'success' && steps.deploy.outputs.previous_version != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          echo "::warning::Production checks failed; rolling back to ${{ steps.deploy.outputs.previous_version }}"
+          npx --no-install wrangler rollback "${{ steps.deploy.outputs.previous_version }}" --config wrangler.jsonc \
+            --message "auto-rollback: release ${{ needs.resolve.outputs.tree }} failed checks (run ${{ github.run_id }})" --yes
+      - name: Record production deployment
+        if: always() && steps.deploy.outcome == 'success'
+        run: |
+          mkdir -p .marker
+          jq --arg version "${{ steps.deploy.outputs.version }}" --arg previous "${{ steps.deploy.outputs.previous_version }}" \
+             --arg run "${{ github.run_id }}" --arg main_commit "${{ github.sha }}" --arg by "${{ github.actor }}" \
+             --arg smoke "${{ steps.smoke.outcome }}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+             '. + {environment:"production", worker:"muffin-data", worker_version:$version, previous_worker_version:$previous, production_run_id:$run, main_commit:$main_commit, triggered_by:$by, verification:$smoke, deployed_at:$at}' \
+             .upstream/deployment.json > .marker/deployment.json
+          cat .marker/deployment.json
+          {
+            echo "### Production deployment"
+            echo "| | |"; echo "|---|---|"
+            echo "| Release tree | \`${{ needs.resolve.outputs.tree }}\` |"
+            echo "| SHA-256 | \`${{ steps.verify.outputs.sha256 }}\` |"
+            echo "| Built from commit | \`${{ steps.verify.outputs.commit }}\` (run ${{ steps.record.outputs.build_run_id }}) |"
+            echo "| Worker version | \`${{ steps.deploy.outputs.version }}\` |"
+            echo "| Previous version (rollback target) | \`${{ steps.deploy.outputs.previous_version }}\` |"
+            echo "| Verification | ${{ steps.smoke.outcome }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always() && steps.deploy.outcome == 'success'
+        with:
+          name: deployed-production-${{ needs.resolve.outputs.tree }}-${{ github.run_id }}
+          path: .marker/deployment.json
+          retention-days: 90

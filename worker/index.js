@@ -139,7 +139,8 @@ async function handleSubmission(kind, req, env) {
   return json({ ok: true, id, emailed: acked }, 201);
 }
 
-export default {
+/** The site as it has always behaved (production behaviour is unchanged). */
+const site = {
   async fetch(req, env) {
     const url = new URL(req.url);
 
@@ -170,5 +171,46 @@ export default {
       return new Response(page.body, { status: 404, headers: page.headers });
     }
     return env.ASSETS.fetch(req);
+  },
+};
+
+/* ───────────── Environments (docs/DEPLOYMENT.md) ─────────────
+ * The same build runs on three Workers: muffin-data-dev, muffin-data-staging and muffin-data
+ * (production). APP_ENV is set in wrangler.dev.jsonc / wrangler.staging.jsonc; production's
+ * wrangler.jsonc sets none, so production takes exactly the path above, untouched.
+ * Dev/staging: never indexed, never send email, keep their own host (no redirect to production). */
+export function appEnv(env, hostname) {
+  const v = String(env?.APP_ENV || "").toLowerCase();
+  if (v === "development" || v === "staging" || v === "production") return v;
+  if (hostname.startsWith("dev.")) return "development";
+  if (hostname.startsWith("staging.")) return "staging";
+  return "production";
+}
+
+const NON_PROD_ROBOTS = "User-agent: *\nDisallow: /\n";
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const name = appEnv(env, url.hostname);
+    if (name === "production") return site.fetch(req, env);
+
+    // https only, on the test site's own host.
+    if (url.protocol === "http:" && url.hostname.endsWith(".muffindata.online")) {
+      url.protocol = "https:";
+      return new Response(null, { status: 301, headers: { Location: url.toString() } });
+    }
+    let res;
+    if (url.pathname === "/robots.txt") {
+      res = new Response(NON_PROD_ROBOTS, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    } else {
+      // Same bindings (its own D1 database), but no email key: test submissions are stored, never emailed.
+      const testEnv = Object.assign(Object.create(env), { RESEND_API_KEY: undefined });
+      res = await site.fetch(req, testEnv);
+    }
+    const out = new Response(res.body, res);
+    out.headers.set("X-Robots-Tag", "noindex, nofollow");
+    out.headers.set("X-MuffinData-Env", name);
+    return out;
   },
 };

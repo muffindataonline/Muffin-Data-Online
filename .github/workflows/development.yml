@@ -1,0 +1,126 @@
+# DEVELOPMENT: every push to `develop` is tested, built ONCE, packaged as a release artifact,
+# and deployed automatically to the muffin-data-dev Worker (https://dev.muffindata.online).
+# This is the only workflow that runs `npm run build`. Staging and production reuse its artifact.
+name: Development
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch: # re-run to rebuild if a release artifact expired (90 days)
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-development
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Test, build and package release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tree: ${{ steps.id.outputs.tree }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Environment isolation check
+        run: npm run check:envs
+      - name: Unit + environment tests
+        run: npm test
+      - name: Build (SSR + prerender)
+        run: npm run build
+      - name: Release checks on the built site (SEO, canonicals, redirects)
+        run: npm run test:release
+      - name: Release identity
+        id: id
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: Package release (dist + bundled Worker + SHA-256)
+        id: package
+        env:
+          TREE: ${{ steps.id.outputs.tree }}
+          COMMIT: ${{ github.sha }}
+          REF: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WRANGLER_SEND_METRICS: "false"
+        run: bash scripts/ci/package-release.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ steps.id.outputs.tree }}
+          path: .release/out/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Summary
+        run: |
+          {
+            echo "### Release built"
+            echo "| | |"; echo "|---|---|"
+            echo "| Commit | \`${{ github.sha }}\` |"
+            echo "| Tree (release id) | \`${{ steps.id.outputs.tree }}\` |"
+            echo "| SHA-256 | \`${{ steps.package.outputs.sha256 }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to development
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: development
+      url: https://dev.muffindata.online
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Wrangler (no build)
+        run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ needs.build.outputs.tree }}
+          path: .artifact
+      - name: Verify release checksum
+        id: verify
+        env:
+          TREE: ${{ needs.build.outputs.tree }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: bash scripts/ci/verify-release.sh .artifact
+      - name: Deploy to muffin-data-dev
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TREE: ${{ needs.build.outputs.tree }}
+          SHA256: ${{ steps.verify.outputs.sha256 }}
+          COMMIT: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: bash scripts/ci/deploy.sh development
+      - name: Smoke test https://dev.muffindata.online
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: bash scripts/ci/smoke-test.sh development "${{ needs.build.outputs.tree }}"
+      - name: Record development deployment
+        run: |
+          mkdir -p .marker
+          jq -n --arg tree "${{ needs.build.outputs.tree }}" --arg sha256 "${{ steps.verify.outputs.sha256 }}" \
+                --arg commit "${{ github.sha }}" --arg build_run_id "${{ github.run_id }}" \
+                --arg version "${{ steps.deploy.outputs.version }}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                '{environment:"development", worker:"muffin-data-dev", tree:$tree, sha256:$sha256, commit:$commit, build_run_id:$build_run_id, worker_version:$version, deployed_at:$at}' \
+                > .marker/deployment.json
+          cat .marker/deployment.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: deployed-development-${{ needs.build.outputs.tree }}
+          path: .marker/deployment.json
+          retention-days: 90
+          if-no-files-found: error
