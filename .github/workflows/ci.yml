@@ -1,0 +1,64 @@
+# Pull-request checks. Make "Test and build" (and, for staging/main, "Promotion gate") required
+# status checks in the branch protection rules (docs/DEPLOYMENT.md). Nothing is deployed here.
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, staging, main]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Environment isolation check
+        run: npm run check:envs
+      - name: Unit + environment tests
+        run: npm test
+      - name: Build (SSR + prerender)
+        run: npm run build
+      - name: Release checks on the built site (SEO, canonicals, redirects)
+        run: npm run test:release
+
+  promotion-gate:
+    name: Promotion gate
+    # develop -> staging only after this exact code ran on development;
+    # staging -> main only after it ran on staging.
+    if: github.base_ref == 'staging' || github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check promotion source and artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: |
+          if [ "$BASE" = staging ]; then FROM=develop;  UPSTREAM=development; else FROM=staging; UPSTREAM=staging; fi
+          if [ "$HEAD" != "$FROM" ]; then
+            echo "::error::$BASE only accepts pull requests from $FROM (this one is from $HEAD). Merge your change into develop first."; exit 1
+          fi
+          # The tree this PR will produce on $BASE must be exactly the tree already deployed upstream.
+          TREE="$(git rev-parse 'HEAD^{tree}')"
+          FOUND="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="deployed-$UPSTREAM-$TREE" -f per_page=20 \
+            --jq "[.artifacts[] | select(.expired == false)] | length")"
+          if [ "${FOUND:-0}" -lt 1 ]; then
+            echo "::error::Tree ${TREE:0:12} has not been successfully deployed to $UPSTREAM. Wait for the $UPSTREAM workflow, or bring $BASE in sync with $FROM."; exit 1
+          fi
+          echo "✓ tree ${TREE:0:12} was deployed to $UPSTREAM; promotion allowed"

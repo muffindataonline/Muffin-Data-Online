@@ -12,11 +12,17 @@
  *
  * No inline script is used, so the site's Content-Security-Policy keeps script-src strict
  * apart from the Google tag domain.
+ *
+ * The same build is deployed to development, staging and production, so the tag only ever loads
+ * on the production hosts — test sites never send data to the production GA4 property.
  */
 
 const RAW_ID = (import.meta.env?.VITE_GA_MEASUREMENT_ID ?? "").trim();
 export const GA_ID = /^G-[A-Z0-9]{4,20}$/.test(RAW_ID) ? RAW_ID : "";
 export const analyticsConfigured = () => GA_ID !== "";
+
+const PRODUCTION_HOSTS = ["www.muffindata.online", "muffindata.online"];
+export const onProductionHost = () => typeof window !== "undefined" && PRODUCTION_HOSTS.includes(window.location?.hostname);
 
 const STORAGE_KEY = "md-consent";
 const CONSENT_VERSION = 1; // bump when the cookie notice changes materially, to ask again
@@ -92,7 +98,7 @@ function deleteGaCookies() {
 }
 
 function applyConsent(granted) {
-  if (!analyticsConfigured() || !isBrowser()) return;
+  if (!analyticsConfigured() || !isBrowser() || !onProductionHost()) return;
   if (granted) {
     window[`ga-disable-${GA_ID}`] = false;
     ensureGtagStub();

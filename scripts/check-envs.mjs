@@ -1,0 +1,80 @@
+// Guards the three Cloudflare environments against mix-ups. Run: npm run check:envs
+// CI runs it before every deploy; with --env=<name> it also prints the target it is about to deploy.
+// Exit code 1 on any problem.
+import { unstable_readConfig } from "wrangler";
+
+const ENVS = {
+  development: { config: "wrangler.dev.jsonc", worker: "muffin-data-dev", hosts: ["dev.muffindata.online"], appEnv: "development" },
+  staging: { config: "wrangler.staging.jsonc", worker: "muffin-data-staging", hosts: ["staging.muffindata.online"], appEnv: "staging" },
+  production: { config: "wrangler.jsonc", worker: "muffin-data", hosts: ["muffindata.online", "www.muffindata.online"], appEnv: undefined },
+};
+const PROD_HOSTS = ENVS.production.hosts;
+
+const errors = [];
+const read = (file) => {
+  try { return unstable_readConfig({ config: file }, { hideWarnings: true }); } catch (e) { errors.push(`${file}: cannot be read (${e.message})`); return null; }
+};
+const hostOf = (r) => (typeof r === "string" ? r : r.pattern).replace(/^https?:\/\//, "").split("/")[0].replace(/\*$/, "");
+const configs = Object.fromEntries(Object.entries(ENVS).map(([name, e]) => [name, read(e.config)]));
+const prod = configs.production;
+const prodDbIds = new Set((prod?.d1_databases || []).map((d) => d.database_id));
+
+for (const [name, e] of Object.entries(ENVS)) {
+  const c = configs[name];
+  if (!c) continue;
+  const where = `${e.config} (${name})`;
+  if (c.name !== e.worker) errors.push(`${where}: Worker name is "${c.name}", expected "${e.worker}"`);
+  if (!/worker[\\/]index\.js$/.test(c.main || "")) errors.push(`${where}: main must be worker/index.js`);
+  const a = c.assets || {};
+  const pa = prod?.assets || {};
+  if (!/(^|[\\/])dist$/.test(String(a.directory).replace(/[\\/]$/, ""))) errors.push(`${where}: assets.directory must be ./dist`);
+  for (const k of ["binding", "not_found_handling", "html_handling", "run_worker_first"]) {
+    if (a[k] !== pa[k]) errors.push(`${where}: assets.${k} (${a[k]}) differs from production (${pa[k]})`);
+  }
+  if (c.compatibility_date !== prod?.compatibility_date) errors.push(`${where}: compatibility_date differs from production`);
+  if (JSON.stringify(c.compatibility_flags || []) !== JSON.stringify(prod?.compatibility_flags || [])) errors.push(`${where}: compatibility_flags differ from production`);
+  if (!c.observability || c.observability.enabled !== true) errors.push(`${where}: observability must stay enabled`);
+  const vars = c.vars || {};
+  if (vars.APP_ENV !== e.appEnv) errors.push(`${where}: vars.APP_ENV is "${vars.APP_ENV}", expected ${e.appEnv === undefined ? "no APP_ENV (production default)" : `"${e.appEnv}"`}`);
+  if (vars.RESEND_API_KEY) errors.push(`${where}: RESEND_API_KEY must never be a plain var`);
+
+  const hosts = (c.routes || []).map(hostOf);
+  if (JSON.stringify([...hosts].sort()) !== JSON.stringify([...e.hosts].sort())) errors.push(`${where}: routes are [${hosts.join(", ")}], expected [${e.hosts.join(", ")}]`);
+
+  const dbs = c.d1_databases || [];
+  if (!dbs.some((d) => d.binding === "DB")) errors.push(`${where}: missing the DB (D1) binding`);
+  if (name !== "production") {
+    for (const h of hosts) if (PROD_HOSTS.includes(h)) errors.push(`${where}: routes the PRODUCTION domain ${h}`);
+    for (const d of dbs) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(d.database_id || "")) {
+        errors.push(`${where}: D1 binding ${d.binding} has no real database_id yet ("${d.database_id}"). Run: npx wrangler d1 create ${d.database_name}  and paste the id.`);
+      }
+      if (prodDbIds.has(d.database_id)) errors.push(`${where}: D1 binding ${d.binding} uses the PRODUCTION database`);
+      if (d.remote) errors.push(`${where}: D1 binding ${d.binding} must not set "remote"`);
+    }
+    for (const k of ["kv_namespaces", "r2_buckets", "send_email"]) if ((c[k] || []).length) errors.push(`${where}: unexpected ${k} binding`);
+  }
+}
+
+// Production must never be wired to a test database (e.g. added by `wrangler d1 create` without -c).
+const testDbIds = new Set(["development", "staging"].flatMap((n) => (configs[n]?.d1_databases || []).map((d) => d.database_id)));
+for (const d of prod?.d1_databases || []) {
+  if (testDbIds.has(d.database_id) || /-(dev|staging)$/.test(d.database_name || "")) {
+    errors.push(`wrangler.jsonc (production): binding ${d.binding} points at test database ${d.database_name}. Remove it from wrangler.jsonc.`);
+  }
+}
+
+const dev = configs.development?.d1_databases?.[0]?.database_id;
+const stg = configs.staging?.d1_databases?.[0]?.database_id;
+if (dev && stg && dev === stg && !dev.startsWith("PASTE-")) errors.push("development and staging share one D1 database; give each its own");
+const names = Object.values(configs).filter(Boolean).map((c) => c.name);
+if (new Set(names).size !== names.length) errors.push(`Worker names are not unique: ${names.join(", ")}`);
+
+const target = (process.argv.find((a) => a.startsWith("--env=")) || "").slice(6);
+if (target) {
+  if (!ENVS[target]) errors.push(`unknown --env=${target}`);
+  else console.log(`target: ${target} → ${ENVS[target].config} → Worker ${ENVS[target].worker} → https://${ENVS[target].hosts.at(-1)}`);
+}
+
+if (errors.length) { console.error(errors.map((e) => "✗ " + e).join("\n")); process.exit(1); }
+console.log(`✓ environments isolated: ${Object.entries(ENVS).map(([n, e]) => `${n}=${e.worker}`).join(", ")}`);

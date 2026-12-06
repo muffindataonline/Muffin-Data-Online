@@ -1,0 +1,123 @@
+# STAGING: runs when an approved develop -> staging pull request is merged.
+# Does NOT build. It finds the release that was already deployed to development for this exact
+# code (same git tree), verifies its SHA-256, waits for the "staging" environment approval,
+# then deploys it to the muffin-data-staging Worker (https://staging.muffindata.online).
+name: Staging
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Find the development-tested release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.find.outputs.tree }}
+      build_run_id: ${{ steps.find.outputs.build_run_id }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Approval gate (STAGING_APPROVERS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVERS: ${{ vars.STAGING_APPROVERS }}
+        run: bash scripts/ci/check-approval.sh develop
+      - name: Locate release
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TREE="$(git rev-parse 'HEAD^{tree}')"
+          RUN="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="deployed-development-$TREE" -f per_page=20 \
+            --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty')"
+          if [ -z "$RUN" ]; then
+            echo "::error::No successful development deployment found for tree ${TREE:0:12}. Staging only accepts code that was built and deployed from develop. Merge develop into staging without extra changes."
+            exit 1
+          fi
+          echo "tree=$TREE" >> "$GITHUB_OUTPUT"
+          echo "build_run_id=$RUN" >> "$GITHUB_OUTPUT"
+          echo "Release ${TREE:0:12} from development run $RUN"
+
+  deploy:
+    name: Deploy to staging
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: staging # required reviewers = team approval
+      url: https://staging.muffindata.online
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Wrangler (no build)
+        run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ needs.resolve.outputs.tree }}
+          run-id: ${{ needs.resolve.outputs.build_run_id }}
+          github-token: ${{ github.token }}
+          path: .artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: deployed-development-${{ needs.resolve.outputs.tree }}
+          run-id: ${{ needs.resolve.outputs.build_run_id }}
+          github-token: ${{ github.token }}
+          path: .upstream
+      - name: Verify release checksum against the development deployment
+        id: verify
+        run: |
+          TREE="${{ needs.resolve.outputs.tree }}"
+          EXPECTED_SHA256="$(jq -r .sha256 .upstream/deployment.json)"
+          export TREE EXPECTED_SHA256
+          bash scripts/ci/verify-release.sh .artifact
+      - name: Deploy to muffin-data-staging
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TREE: ${{ needs.resolve.outputs.tree }}
+          SHA256: ${{ steps.verify.outputs.sha256 }}
+          COMMIT: ${{ steps.verify.outputs.commit }}
+          RUN_ID: ${{ github.run_id }}
+        run: bash scripts/ci/deploy.sh staging
+      - name: Smoke test https://staging.muffindata.online
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: bash scripts/ci/smoke-test.sh staging "${{ needs.resolve.outputs.tree }}"
+      - name: Record staging deployment
+        run: |
+          mkdir -p .marker
+          jq --arg version "${{ steps.deploy.outputs.version }}" --arg run "${{ github.run_id }}" \
+             --arg staging_commit "${{ github.sha }}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+             '. + {environment:"staging", worker:"muffin-data-staging", worker_version:$version, staging_run_id:$run, staging_commit:$staging_commit, deployed_at:$at}' \
+             .upstream/deployment.json > .marker/deployment.json
+          cat .marker/deployment.json
+          {
+            echo "### Deployed to staging"
+            echo "| | |"; echo "|---|---|"
+            echo "| Release tree | \`${{ needs.resolve.outputs.tree }}\` |"
+            echo "| SHA-256 | \`${{ steps.verify.outputs.sha256 }}\` |"
+            echo "| Built from commit | \`${{ steps.verify.outputs.commit }}\` (run ${{ needs.resolve.outputs.build_run_id }}) |"
+            echo "| Worker version | \`${{ steps.deploy.outputs.version }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: deployed-staging-${{ needs.resolve.outputs.tree }}
+          path: .marker/deployment.json
+          retention-days: 90
+          if-no-files-found: error

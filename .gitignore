@@ -6,3 +6,4 @@ dist
 *.log
 dist-ssr
 dist-preview
+.release

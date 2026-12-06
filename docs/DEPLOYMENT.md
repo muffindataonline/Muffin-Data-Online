@@ -1,0 +1,143 @@
+# Muffin Data deployment: development → staging → production
+
+One codebase, one build per release, three isolated Cloudflare Workers, each with its own database.
+Same pipeline as MuffinJobs.
+
+```text
+feature/* ──PR──▶ develop ──push──▶ [Development]  test · build ONCE · migrate dev DB · deploy ─▶ https://dev.muffindata.online
+                     └──PR──▶ staging ──push──▶ [Staging]  approval · same artifact · migrate staging DB ─▶ https://staging.muffindata.online
+                                  └──PR──▶ main ──push──▶ [Production]  your approval · same artifact ─▶ https://www.muffindata.online
+```
+
+| | Development | Staging | Production |
+|---|---|---|---|
+| Worker | `muffin-data-dev` | `muffin-data-staging` | `muffin-data` (existing, unchanged) |
+| Domain | dev.muffindata.online | staging.muffindata.online | www.muffindata.online (+ apex/http → 301) |
+| Config | `wrangler.dev.jsonc` | `wrangler.staging.jsonc` | `wrangler.jsonc` (unchanged) |
+| Branch | `develop` | `staging` | `main` |
+| D1 database | `muffin-data-db-dev` | `muffin-data-db-staging` | `muffin-data-db` (never touched by CI) |
+| Migrations | applied by CI | applied by CI | **you** apply them (`npm run db:migrate:remote`) |
+| Form emails (Resend) | never sent | never sent | sent as today |
+| Google Analytics | never loads | never loads | loads after consent, as today |
+| Search engines | `noindex` + `Disallow: /` | `noindex` + `Disallow: /` | indexed as today |
+
+## How it works
+- **Build once.** Only the Development workflow runs `npm run build`. It packs `dist/` and the bundled Worker
+  into one tarball with a SHA-256 checksum. Staging and production deploy that exact tarball with
+  `wrangler deploy --no-bundle`, so only the config differs. (The bundle is byte-identical across the three
+  configs; this has been checked.)
+- **Promotion by git tree.** Merging develop → staging → main keeps the same file contents, so the git *tree*
+  id is the release id. Staging only deploys a tree that already deployed to development; production only
+  deploys a tree that already passed staging. A mismatched checksum stops the deploy.
+- **Database safety.** Dev/staging configs must have their own D1 ids (`npm run check:envs` fails if one points
+  at the production database). The production deploy only *reads* the production migration list; if a migration
+  is pending it stops and asks you to apply it yourself first.
+- **Traceability.** Every environment serves `/release.json` (commit, tree, build run). Every Worker version is
+  tagged `rel-<tree>`.
+
+### What changed in the code
+- `worker/index.js`: an environment wrapper around the existing Worker. Production (no `APP_ENV`) runs the
+  original code path unchanged. This was verified by replaying 15 production requests (redirects, retired URLs,
+  404, form storage + both emails) against the old and new Worker: identical. Dev/staging get `noindex`, a
+  Disallow-all `robots.txt`, https on their own host, and form submissions that are stored but never emailed.
+- `src/lib/analytics.js`: the Google tag only loads on `www.muffindata.online` / `muffindata.online`. The same
+  build runs everywhere, so this keeps test traffic out of your GA4 property. (It also no longer loads on
+  `localhost`.)
+- `tests/environments.test.js`: 19 tests for all of the above (part of `npm test`).
+- `tests/release/seo.release.js`: import changed to `@/content/pages.js` so `npm run cleanup` can run (its safety
+  check mistook `@/content/pages` for the retired `pages.json`).
+
+## One-time setup
+
+### 0. Remove the retired calculator files (your own cleanup script)
+`tests/site.test.js` fails today because the retired calculator files are still committed. Your cleanup script
+removes them (28 files, none used by the live site; git keeps the history):
+```powershell
+npm run cleanup
+npm test          # 74 passed
+```
+
+### 1. Create the two test databases
+```powershell
+npx wrangler d1 create muffin-data-db-dev
+npx wrangler d1 create muffin-data-db-staging
+```
+Each prints a `database_id`. Paste them into `wrangler.dev.jsonc` and `wrangler.staging.jsonc` (replace
+`PASTE-…-ID-HERE`), then check:
+```powershell
+npm run check:envs   # ✓ environments isolated
+```
+
+### 2. Cloudflare API tokens
+Cloudflare → Profile → API Tokens → Create Token → Custom token. Account Resources: your account.
+Zone Resources: Specific zone → `muffindata.online`.
+
+| Token | Permissions |
+|---|---|
+| `muffin-data-ci-nonprod` | Account › Workers Scripts: Edit · Account › Account Settings: Read · Account › **D1: Edit** · Zone › Workers Routes: Edit · Zone › Zone: Read |
+| `muffin-data-ci-production` | Account › Workers Scripts: Edit · Account › Account Settings: Read · Account › **D1: Read** · Zone › Workers Routes: Edit · Zone › Zone: Read |
+
+Production needs the zone permissions because its config manages the apex + www custom domains. It only needs
+D1 *Read*, so CI cannot change the production database. Account ID: Workers & Pages → right sidebar.
+
+### 3. GitHub (repo `muffindataonline/Muffin-Data-Online`)
+- **Branches:** create `develop` and `staging` from `main` (commands below).
+- **Settings → Environments:**
+
+| Environment | Deployment branches → Selected | Secrets |
+|---|---|---|
+| `development` | `develop` | `CLOUDFLARE_API_TOKEN` (non-prod), `CLOUDFLARE_ACCOUNT_ID` |
+| `staging` | `staging` | `CLOUDFLARE_API_TOKEN` (non-prod), `CLOUDFLARE_ACCOUNT_ID` |
+| `production` | **`main`** | `CLOUDFLARE_API_TOKEN` (production), `CLOUDFLARE_ACCOUNT_ID` |
+
+  Each environment must allow exactly its own branch. On MuffinJobs, `production` not allowing `main` was the
+  one thing that blocked the first production deploy.
+- **Settings → Secrets and variables → Actions → Variables:** `STAGING_APPROVERS` and `PRODUCTION_APPROVERS` =
+  your GitHub username (comma-separate more people). Staging/production only deploy when a listed approver
+  merged or approved the PR.
+- **Settings → Rules (recommended):** require PRs on `main`, `staging`, `develop`; required checks
+  **Test and build** (+ **Promotion gate** on `staging`/`main`).
+
+### 4. First release
+```powershell
+git checkout main; git pull
+git checkout -b staging; git push -u origin staging
+git checkout main; git checkout -b develop
+git add -A
+git commit -m "Add dev/staging/production CI/CD pipeline"
+git push -u origin develop
+```
+Development runs: it creates and migrates the dev database, then deploys to https://dev.muffindata.online.
+Then open PR `develop → staging` and merge it, then PR `staging → main` and merge it, approving the runs when asked.
+
+## Day to day
+Feature branch → PR into `develop` (auto-deploys to dev) → PR `develop → staging` → PR `staging → main`.
+
+**A release with a new migration** (`migrations/0005_…sql`): dev and staging get it automatically. Before merging
+`staging → main`, apply it to production yourself:
+```powershell
+npm run db:migrate:remote
+```
+If you forget, the production deploy stops safely and tells you.
+
+## Which build is live / rollback
+```powershell
+curl https://www.muffindata.online/release.json
+npx wrangler deployments status
+```
+Rollback without rebuilding: Actions → **Rollback** → environment (+ optional version id) → Run.
+Or locally: `npx wrangler rollback <version-id> --message "reason"`. Rollback restores the Worker and site files,
+not the database.
+
+## Local
+`npm run dev` and `npm run dev:worker` work as before (`dev:worker` uses the production config with a local
+database). `npm run deploy` still deploys production directly and skips every check. Keep it for emergencies.
+
+## Files
+- **Added:** `wrangler.dev.jsonc`, `wrangler.staging.jsonc`, `scripts/check-envs.mjs`, `scripts/ci/*.sh`,
+  `.github/workflows/{ci,development,staging,production,rollback}.yml`, `tests/environments.test.js`,
+  `.gitattributes`, `docs/DEPLOYMENT.md`
+- **Changed:** `worker/index.js`, `src/lib/analytics.js`, `tests/release/seo.release.js` (1 line), `package.json`
+  (`check:envs`), `.gitignore` (`.release`)
+- **Unchanged:** `wrangler.jsonc`, production database, email setup
+- **Backups:** `backups/2026-12-05-pre-cicd/`
