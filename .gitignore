@@ -7,3 +7,14 @@ dist
 dist-ssr
 dist-preview
 .release
+
+# Private outreach operational data and exports
+/private/
+/backups/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+/seeds/0001_initial_prospects.sql
+*.sql.gz
+*.dump
+/outreach-governance-*.log

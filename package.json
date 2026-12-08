@@ -9,6 +9,8 @@
     "build": "vite build && vite build --ssr src/entry-server.jsx --outDir dist-ssr && node scripts/prerender.mjs",
     "preview": "wrangler dev",
     "test": "vitest run",
+    "test:outreach": "node tests/run-tests.mjs",
+    "test:workers": "node --test tests/workers-d1.mjs tests/smtp-transport.mjs",
     "check:envs": "node scripts/check-envs.mjs",
     "cleanup": "node scripts/remove-retired-files.mjs",
     "db:migrate:local": "wrangler d1 migrations apply muffin-data-db --local",

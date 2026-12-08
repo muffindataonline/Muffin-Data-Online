@@ -44,6 +44,9 @@
 	// Do not set RESEND_API_KEY on this Worker. IP_SALT is optional.
 	"vars": {
 		"APP_ENV": "staging",
+		"OUTREACH_GOVERNANCE_ENABLED": "false",
+		"OUTREACH_SENDING_ENABLED": "false",
+		"RESEND_DELIVERY_TRACKING_ENABLED": "false",
 		"MAIL_FROM": "Muffin Data <noreply@muffindata.online>",
 		"MAIL_TO": "hello@muffindata.online",
 		"ALLOWED_ORIGINS": "https://staging.muffindata.online"

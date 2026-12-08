@@ -134,12 +134,13 @@ describe("redirects & calculator removal", () => {
     const root = join(__dirname, "..");
     const live = ["src", "shared", "worker"].flatMap((d) => walk(join(root, d)))
       .filter((f) => /\.(m?js|jsx)$/.test(f) && !retired.includes(f.slice(root.length + 1).replace(/\\/g, "/")));
+    const sources = live.map((file) => ({ file, text: readFileSync(file, "utf8") }));
     retired.forEach((r) => {
       const [, stem, ext] = r.split("/").pop().match(/^(.*?)(\.[^.]+)$/);
       const re = new RegExp(`(?:from\\s+|import\\()["'][^"']*/${stem}(\\.[a-z]+)?["']`, "g");
-      live.forEach((f) => {
-        const hit = [...readFileSync(f, "utf8").matchAll(re)].some((m) => !m[1] || m[1] === ext);
-        expect(hit, `${f} imports ${r}`).toBe(false);
+      sources.forEach(({ file, text }) => {
+        const hit = [...text.matchAll(re)].some((m) => !m[1] || m[1] === ext);
+        expect(hit, `${file} imports ${r}`).toBe(false);
       });
     });
   });
