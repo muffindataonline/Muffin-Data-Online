@@ -21,7 +21,7 @@ function makeEnv(vars = {}) {
       prepare: (sql) => ({
         bind: (...args) => ({
           first: async () => ({ n: 0 }),
-          run: async () => { if (sql.startsWith("INSERT")) inserts.push(args); return {}; },
+          run: async () => { if (sql.startsWith("INSERT")) inserts.push(args); return { meta: { changes: 1 } }; },
         }),
       }),
     },

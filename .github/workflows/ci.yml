@@ -30,6 +30,8 @@ jobs:
         run: npm run check:envs
       - name: Unit + environment tests
         run: npm test
+      - name: Offline outreach governance tests
+        run: npm run test:outreach
       - name: Build (SSR + prerender)
         run: npm run build
       - name: Release checks on the built site (SEO, canonicals, redirects)

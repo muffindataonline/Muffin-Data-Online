@@ -17,6 +17,8 @@ import { FORMS } from "../shared/schemas";
 import { canonicalRedirect } from "../shared/canonical";
 import { sendMail, layout, table, textTable, esc } from "./email";
 
+import { handleInternalRequest } from "./internal-routes.js";
+
 const MAX_BODY = 48 * 1024;
 const RATE_LIMIT_PER_HOUR = 6;
 const RETIRED_API = ["/api/quotes", "/api/referrals", "/api/contact", "/api/calculator"];
@@ -105,19 +107,18 @@ async function handleSubmission(kind, req, env) {
   if (d.companyFax) return json({ ok: true, id: newId(form.prefix), emailed: false }); // honeypot: pretend success
 
   const ipHash = await hashIp(req.headers.get("CF-Connecting-IP") || "unknown", env.IP_SALT);
-  const recent = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM submissions WHERE ip_hash = ?1 AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')`,
-  ).bind(ipHash).first();
-  if ((recent?.n ?? 0) >= RATE_LIMIT_PER_HOUR)
-    return json({ ok: false, error: "Too many submissions from your network. Please try again later or email hello@muffindata.online." }, 429);
-
   const id = newId(form.prefix);
   const payload = Object.fromEntries(Object.entries(d).filter(([k]) => !SKIP.has(k)));
   const name = d.fullName ?? d.contactPerson ?? null;
   const company = d.company ?? d.organisation ?? null;
-  await env.DB.prepare(
-    `INSERT INTO submissions (id, kind, full_name, email, company, country, industry, payload, ip_hash, user_agent) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`,
-  ).bind(id, kind, name, d.email, company, d.country || null, d.industry || null, JSON.stringify(payload), ipHash, (req.headers.get("User-Agent") || "").slice(0, 300)).run();
+  const insert = await env.DB.prepare(
+    `INSERT INTO submissions (id, kind, full_name, email, company, country, industry, payload, ip_hash, user_agent) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10
+    WHERE (SELECT COUNT(*) FROM submissions
+           WHERE ip_hash = ?9 AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')) < ?11`,
+  ).bind(id, kind, name, d.email, company, d.country || null, d.industry || null, JSON.stringify(payload), ipHash, (req.headers.get("User-Agent") || "").slice(0, 300), RATE_LIMIT_PER_HOUR).run();
+  if (insert?.meta?.changes === 0)
+    return json({ ok: false, error: "Too many submissions from your network. Please try again later or email hello@muffindata.online." }, 429);
+  if (insert?.meta?.changes !== 1) throw new Error("submission_write_unconfirmed");
 
   const rows = [["Reference", id], ["Form", form.label], ...Object.entries(payload).map(([k, v]) => [LABELS[k] ?? k, v])];
   const first = (name || "there").split(" ")[0];
@@ -143,6 +144,12 @@ async function handleSubmission(kind, req, env) {
 const site = {
   async fetch(req, env) {
     const url = new URL(req.url);
+
+    if (url.pathname.startsWith("/internal/")) {
+      if (env.OUTREACH_GOVERNANCE_ENABLED !== "true") return json({ ok: false, error: "not_found" }, 404);
+      if (url.protocol !== "https:") return json({ ok: false, error: "https_required" }, 400);
+      return handleInternalRequest(req, env);
+    }
 
     // One-hop 301 to the canonical URL: https + www + no trailing slash, and
     // retired pages → their replacement (shared/canonical.js). Runs for every
@@ -196,7 +203,7 @@ export default {
     if (name === "production") return site.fetch(req, env);
 
     // https only, on the test site's own host.
-    if (url.protocol === "http:" && url.hostname.endsWith(".muffindata.online")) {
+    if (url.protocol === "http:" && url.hostname.endsWith(".muffindata.online") && !url.pathname.startsWith("/internal/")) {
       url.protocol = "https:";
       return new Response(null, { status: 301, headers: { Location: url.toString() } });
     }
