@@ -51,7 +51,8 @@ import {
   COMMERCIAL_DESK_WORKFLOW,
   EXEC_REPORT_WORKFLOW,
 } from './outreach-governance.js';
-import { validSmtpMessage } from './smtp.js';
+import { validCommercialMessage } from './hostinger-mail.js';
+import { checkInboxCrmLink, getSentProof, reconcileInbox, requestTransport } from './hostinger-intake.js';
 
 const RATE_LIMIT_PER_MINUTE = 30;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -158,6 +159,9 @@ const ROUTE_POLICY = {
   '/internal/outreach/reserve': [EMAIL_DESK_WORKFLOW],
   '/internal/outreach/dispatch': [EMAIL_DESK_WORKFLOW],
   '/internal/outreach/outcome': [RECONCILIATION_OPERATOR],
+  '/internal/mail/inbox': [RECONCILIATION_OPERATOR],
+  '/internal/mail/sent-evidence': [RECONCILIATION_OPERATOR],
+  '/internal/mail/crm-link': [RECONCILIATION_OPERATOR],
   // Suppression import is a BUSINESS-DATA write. Email Desk only.
   // Commercial Desk and Executive Report are strictly read-only.
   '/internal/suppressions/import': [EMAIL_DESK_WORKFLOW],
@@ -204,7 +208,7 @@ async function dispatch(db, env, outreachId, clock) {
   const claim = await recordSendOutcome(db, { outreachId, state: 'sending', now: clock(), includeMessage: true });
   if (!claim.ok) return json(claim, 409);
   const message = { ...claim.message, outreach_id: outreachId };
-  if (!validSmtpMessage(message) || normalizeEmail(message.to) !== message.to) {
+  if (!validCommercialMessage(message) || normalizeEmail(message.to) !== message.to) {
     await recordSendOutcome(db, { outreachId, state: 'failed', errorDetail: 'invalid_stored_message', now: clock() });
     return json({ ok: false, error: 'invalid_stored_message' }, 409);
   }
@@ -213,25 +217,14 @@ async function dispatch(db, env, outreachId, clock) {
   let providerRef = outreachId;
   let errorDetail;
   try {
-    const response = await env.OUTREACH_TRANSPORT.fetch(new Request('https://outreach-transport.internal/send', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + env.OUTREACH_TRANSPORT_KEY },
-      body: JSON.stringify(message),
-      redirect: 'manual',
-    }));
-    if (response.ok) {
-      const result = await response.json();
-      if (result.status === 'accepted' && result.reference === outreachId) {
-        state = 'accepted';
-      } else if (result.reference === outreachId &&
-                 (result.status === 'temporary_rejection' || result.status === 'permanent_rejection')) {
-        state = 'failed';
-        errorDetail = result.status;
-        if ((result.stage === 'recipient' || result.stage === 'acceptance') &&
-            Number.isInteger(result.smtp_code) && result.smtp_code >= 400 && result.smtp_code <= 599) {
-          errorDetail += ':' + result.stage + ':' + result.smtp_code;
-        }
-      }
+    const result = await requestTransport(env, '/send', message);
+    if (result.status === 'accepted' && result.reference === outreachId) {
+      state = 'accepted';
+    } else if (result.reference === outreachId &&
+               (result.status === 'temporary_rejection' || result.status === 'permanent_rejection')) {
+      state = 'failed';
+      const knownReasons = ['inbox_identity_changed', 'preflight_unavailable', 'provider_throttled', 'provider_rejected_request'];
+      errorDetail = knownReasons.includes(result.reason) ? result.status + ':' + result.reason : result.status;
     }
   } catch {
     // A timeout or lost response can follow acceptance. Keep the gate closed.
@@ -336,6 +329,39 @@ export async function handleInternalRequest(request, env, clock = () => new Date
         const body = await readJson(request);
         if (!isSafeId(body.outreach_id)) return json({ ok: false, error: 'invalid_outreach_id' }, 400);
         return await dispatch(db, env, body.outreach_id, clock);
+      }
+
+      case '/internal/mail/inbox': {
+        if (env.HOSTINGER_INBOUND_ENABLED !== 'true') return json({ ok: false, error: 'not_found' }, 404);
+        const body = await readJson(request);
+        if (!Number.isSafeInteger(body.page) || body.page < 1 || body.page > 10000 ||
+            typeof body.since !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.since) ||
+            !Number.isFinite(Date.parse(body.since))) return json({ ok: false, error: 'invalid_request' }, 400);
+        return json({ ok: true, ...await reconcileInbox(db, env, body, clock()) });
+      }
+
+      case '/internal/mail/sent-evidence': {
+        const body = await readJson(request);
+        if (!isSafeId(body.outreach_id)) return json({ ok: false, error: 'invalid_outreach_id' }, 400);
+        const proof = await getSentProof(db, env, body.outreach_id);
+        if (!proof) return json({ ok: false, error: 'sent_evidence_unavailable' }, 409);
+        const outcome = await recordSendOutcome(db, {
+          outreachId: body.outreach_id, state: 'reconciled_sent', providerRef: proof, now: clock(),
+        });
+        if (!outcome.ok) return json(outcome, 409);
+        await appendAudit(db, {
+          actor: workflowId, action: 'hostinger.sent.reconcile', subject_type: 'outreach',
+          subject_id: body.outreach_id, outcome: 'info',
+        });
+        return json(outcome);
+      }
+
+      case '/internal/mail/crm-link': {
+        if (env.HOSTINGER_INBOUND_ENABLED !== 'true') return json({ ok: false, error: 'not_found' }, 404);
+        const body = await readJson(request);
+        const status = await checkInboxCrmLink(db, env, body.message_digest);
+        if (status === 'link_verified') return json({ ok: true, status });
+        return json({ ok: false, status }, status === 'invalid_message' ? 400 : 409);
       }
 
       case '/internal/outreach/outcome': {

@@ -1,29 +1,53 @@
-import { connect } from "cloudflare:sockets";
-import { sendSmtp, validSmtpMessage } from "./smtp.js";
+import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, validCommercialMessage } from "./hostinger-mail.js";
+import { bearerMatches, readBoundedJson } from "./mail-http.js";
 
-export function createTransport(dial = connect) {
+export function createTransport(requestApi = fetch) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
-      if (url.origin !== "https://outreach-transport.internal" || url.pathname !== "/send" ||
-          request.method !== "POST" || env.OUTREACH_ADAPTER_ENABLED !== "true") return new Response(null, { status: 404 });
-      const proof = request.headers.get("authorization");
-      if (!env.OUTREACH_TRANSPORT_KEY || proof !== "Bearer " + env.OUTREACH_TRANSPORT_KEY) {
-        return new Response(null, { status: 401 });
-      }
-      const password = env.HOSTINGER_SMTP_APP_PASSWORD;
-      if (!password || /[\x00-\x1f\x7f]/.test(password) || password.length > 256) return new Response(null, { status: 503 });
-      let message;
+      if (url.origin !== "https://outreach-transport.internal" || request.method !== "POST" ||
+          !["/send", "/inbox", "/sent-evidence"].includes(url.pathname) ||
+          env.OUTREACH_ADAPTER_ENABLED !== "true") return new Response(null, { status: 404 });
+      if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return new Response(null, { status: 401 });
+      const client = createMailClient(env, requestApi);
+      if (!client) return new Response(null, { status: 503 });
+      let input;
       try {
-        if (Number(request.headers.get("content-length")) > 64 * 1024) return new Response(null, { status: 413 });
-        message = await request.json();
+        input = (await readBoundedJson(request.body)).parse();
+        if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error();
       } catch {
         return new Response(null, { status: 400 });
       }
-      if (!validSmtpMessage(message)) return new Response(null, { status: 400 });
-      return Response.json(await sendSmtp(dial, message, password), {
-        headers: { "cache-control": "no-store" },
-      });
+      const result = (value) => Response.json(value, { headers: { "cache-control": "no-store" } });
+      try {
+        if (url.pathname === "/send") {
+          if (!validCommercialMessage(input) || input.to !== input.to.toLowerCase()) {
+            return new Response(null, { status: 400 });
+          }
+          return result(await hostingerDispatch(client, input));
+        }
+        if (url.pathname === "/sent-evidence") {
+          return result({ proof: await findSentReceipt(client, input.outreach_id, input.to) });
+        }
+        if (!Number.isSafeInteger(input.page) || input.page < 1 || input.page > 10000 ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(input.since ?? "")) return new Response(null, { status: 400 });
+        await client.verifyMailbox();
+        const inbox = await client.inbox(input.page, input.since);
+        if (!Array.isArray(inbox?.data) || inbox.data.length > 50 || inbox.pagination?.page !== input.page ||
+            !Number.isSafeInteger(inbox.pagination?.totalPages) || inbox.pagination.totalPages < 0) {
+          return new Response(null, { status: 503 });
+        }
+        return result({
+          page: input.page, totalPages: inbox.pagination.totalPages,
+          messages: inbox.data.map((row) => ({
+            uid: row.uid, folder: row.path, date: row.date, messageId: row.messageId,
+            sender: row.from?.address?.toLowerCase(),
+            addressedToMailbox: row.to?.some((recipient) => recipient.address?.toLowerCase() === commercialSender),
+          })),
+        });
+      } catch {
+        return new Response(null, { status: 503 });
+      }
     },
   };
 }

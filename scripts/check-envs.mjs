@@ -36,12 +36,16 @@ for (const [name, e] of Object.entries(ENVS)) {
   if (!c.observability || c.observability.enabled !== true) errors.push(`${where}: observability must stay enabled`);
   const vars = c.vars || {};
   if (vars.APP_ENV !== e.appEnv) errors.push(`${where}: expected APP_ENV ${e.appEnv}`);
-  for (const toggle of ["OUTREACH_GOVERNANCE_ENABLED", "OUTREACH_SENDING_ENABLED", "RESEND_DELIVERY_TRACKING_ENABLED"]) {
+  for (const toggle of ["OUTREACH_GOVERNANCE_ENABLED", "OUTREACH_SENDING_ENABLED", "RESEND_DELIVERY_TRACKING_ENABLED", "HOSTINGER_INBOUND_ENABLED"]) {
     if (vars[toggle] !== "false") errors.push(`${where}: ${toggle} must default to false`);
   }
-  for (const key of ["RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_SMTP_APP_PASSWORD",
+  for (const key of ["RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN",
+    "HOSTINGER_MAILBOX_RESOURCE_ID", "HOSTINGER_WEBHOOK_SECRET", "HUBSPOT_INBOX_READ_TOKEN",
     "INTERNAL_TOKEN_EMAIL_DESK", "INTERNAL_TOKEN_COMMERCIAL_DESK", "INTERNAL_TOKEN_EXEC_REPORT", "INTERNAL_TOKEN_OUTREACH_OPERATOR"]) {
     if (Object.hasOwn(vars, key)) errors.push(`${where}: ${key} must be a Worker secret`);
+  }
+  for (const key of ["HOSTINGER_AGENTIC_MAIL_API_TOKEN", "HOSTINGER_MAILBOX_RESOURCE_ID", "HOSTINGER_SMTP_APP_PASSWORD"]) {
+    if (c.secrets?.required?.includes(key)) errors.push(`${where}: ${key} is restricted to the private adapter`);
   }
   const origins = String(vars.ALLOWED_ORIGINS || "").split(",").map((origin) => origin.trim()).sort();
   const expectedOrigins = e.hosts.map((host) => "https://" + host).sort();
@@ -73,7 +77,8 @@ if (adapter && (!/worker[\\/]outreach-transport\.js$/.test(adapter.main || "") |
     adapter.compatibility_date !== prod?.compatibility_date ||
     adapter.workers_dev !== false || adapter.preview_urls !== false || adapter.routes?.length ||
     adapter.vars?.OUTREACH_ADAPTER_ENABLED !== "false" || adapter.observability?.enabled !== false ||
-    ["OUTREACH_TRANSPORT_KEY", "HOSTINGER_SMTP_APP_PASSWORD"].some((key) => Object.hasOwn(adapter.vars ?? {}, key)))) {
+    ["OUTREACH_TRANSPORT_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN", "HOSTINGER_MAILBOX_RESOURCE_ID",
+      "HOSTINGER_WEBHOOK_SECRET", "HOSTINGER_SMTP_APP_PASSWORD"].some((key) => Object.hasOwn(adapter.vars ?? {}, key)))) {
   errors.push("outreach adapter must be private, silent, disabled and use encrypted credential bindings");
 }
 

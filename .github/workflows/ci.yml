@@ -32,7 +32,7 @@ jobs:
         run: npm run test:outreach
       - name: Local Workers and D1 tests
         run: npm run test:workers
-      - name: Bundle private SMTP adapter locally
+      - name: Bundle private Hostinger REST adapter locally
         env:
           WRANGLER_SEND_METRICS: "false"
         run: npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --outdir .wrangler/transport-check

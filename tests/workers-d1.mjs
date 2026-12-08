@@ -16,6 +16,10 @@ const origin = "https://www.muffindata.online";
 const baseMigrations = ["0001_init.sql", "0002_contact.sql", "0003_quotes.sql", "0004_submissions.sql"];
 const governanceMigration = "0005_outreach_governance.sql";
 const deliveryMigration = "0006_transactional_email_delivery.sql";
+const hostingerMigration = "0007_hostinger_mail_intake.sql";
+const webhookBearer = "synthetic-hostinger-bearer";
+const hostingerBase = "https://api.mail.hostinger.com/api/v1";
+const mailbox = "synthetic-mailbox";
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const clock = "2026-12-10T06:00:00.000Z";
 const emailToken = "synthetic-email-test-token";
@@ -39,6 +43,10 @@ let dispatches;
 let transportStatus;
 let rejectNotifications;
 let certRequests = 0;
+let providerSends;
+let inboxRequests;
+let sentProof;
+let crmContact;
 
 async function applySql(sql, target = db) {
   await target.batch(unstable_splitSqlQuery(sql).map((statement) => target.prepare(statement)));
@@ -65,8 +73,7 @@ before(async () => {
         import worker from './worker/index.js';
         import { handleInternalRequest } from './worker/internal-routes.js';
         import { createTransport } from './worker/outreach-transport.js';
-        import { fakeSmtp } from './tests/fake-smtp.js';
-        const adapter = createTransport(() => fakeSmtp().socket);
+        const adapter = createTransport();
         export default {
           fetch(request, env) {
             const path = new URL(request.url).pathname;
@@ -98,7 +105,9 @@ before(async () => {
       INTERNAL_TOKEN_EXEC_REPORT: execToken, INTERNAL_TOKEN_OUTREACH_OPERATOR: operatorToken,
       RESEND_DELIVERY_TRACKING_ENABLED: "true", RESEND_WEBHOOK_SECRET: "whsec_" + webhookKey.toString("base64"),
       OUTREACH_ADAPTER_ENABLED: "true", OUTREACH_TRANSPORT_KEY: transportProof,
-      HOSTINGER_SMTP_APP_PASSWORD: "synthetic-pass",
+      HOSTINGER_AGENTIC_MAIL_API_TOKEN: "synthetic-provider-token", HOSTINGER_MAILBOX_RESOURCE_ID: mailbox,
+      HOSTINGER_INBOUND_ENABLED: "true", HOSTINGER_WEBHOOK_SECRET: webhookBearer,
+      HUBSPOT_INBOX_READ_TOKEN: "synthetic-crm-read-token",
       OUTREACH_ACCESS_ISSUER: issuer, OUTREACH_ACCESS_AUDIENCE: audience,
       OUTREACH_ACCESS_EMAIL_DESK: "synthetic-email-principal",
       OUTREACH_ACCESS_COMMERCIAL_DESK: "synthetic-commercial-principal",
@@ -108,6 +117,22 @@ before(async () => {
       if (request.url === issuer + "/cdn-cgi/access/certs") {
         certRequests++;
         return Response.json({ keys: [testJwk] });
+      }
+      if (request.url.startsWith(hostingerBase + "/")) {
+        assert.equal(request.headers.get("authorization"), "Bearer synthetic-provider-token");
+        if (request.url === hostingerBase + "/me") {
+          return Response.json({ data: { mailboxes: [{ address: "hello@muffindata.online", resourceId: mailbox }] } });
+        }
+        assert.equal(request.url, hostingerBase + "/mailboxes/" + mailbox + "/send");
+        assert.equal(request.method, "POST");
+        providerSends.push(await request.json());
+        return new Response(null, { status: 204 });
+      }
+      if (request.url.startsWith("https://api.hubapi.com/")) {
+        assert.equal(request.url, "https://api.hubapi.com/crm/v3/objects/contacts/123?properties=email");
+        assert.equal(request.method, "GET");
+        assert.equal(request.headers.get("authorization"), "Bearer synthetic-crm-read-token");
+        return crmContact ? Response.json(crmContact) : new Response(null, { status: 404 });
       }
       assert.equal(request.url, "https://api.resend.com/emails");
       assert.equal(request.method, "POST");
@@ -119,6 +144,24 @@ before(async () => {
       OUTREACH_TRANSPORT: async (request) => {
         assert.equal(request.headers.get("authorization"), "Bearer " + transportProof);
         const payload = await request.json();
+        const path = new URL(request.url).pathname;
+        if (path === "/inbox") {
+          inboxRequests.push(payload);
+          return Response.json({
+            page: payload.page, totalPages: 1, messages: [
+              { uid: 17, folder: "INBOX", date: clock, messageId: "<original@example.test>",
+                sender: "sender@example.test", addressedToMailbox: true },
+              { uid: 18, folder: "INBOX", date: clock, messageId: "<original@example.test>",
+                sender: "sender@example.test", addressedToMailbox: true },
+              { uid: 19, folder: "INBOX", date: clock, messageId: null,
+                sender: "sender@example.test", addressedToMailbox: true },
+            ],
+          });
+        }
+        if (path === "/sent-evidence") {
+          return Response.json({ proof: sentProof === payload.to ? "a".repeat(64) : null });
+        }
+        assert.equal(path, "/send");
         dispatches.push(payload);
         if (transportStatus === "lost_response") return new Response(null, { status: 502 });
         return Response.json({ status: transportStatus, reference: payload.outreach_id });
@@ -130,7 +173,7 @@ before(async () => {
   for (const target of [db, restore]) {
     await applySql("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT UNIQUE)", target);
   }
-  for (const name of [...baseMigrations, governanceMigration, deliveryMigration]) await applyMigration(name);
+  for (const name of [...baseMigrations, governanceMigration, deliveryMigration, hostingerMigration]) await applyMigration(name);
   await applySql(crmSchema);
 });
 
@@ -138,10 +181,17 @@ after(async () => runtime?.dispose());
 beforeEach(async () => {
   notifications = [];
   dispatches = [];
+  providerSends = [];
+  inboxRequests = [];
+  sentProof = null;
+  crmContact = null;
   transportStatus = "accepted";
   rejectNotifications = false;
   await applySql(`DELETE FROM transactional_email_receipts;
     DELETE FROM transactional_email_events;
+    DELETE FROM hostinger_webhook_hints;
+    DELETE FROM hostinger_inbox_messages;
+    DELETE FROM hostinger_dispatch_intents;
     DELETE FROM submissions;
     DELETE FROM outreach_ledger;
     DELETE FROM prospect_queue;
@@ -344,7 +394,7 @@ test("Workers verifies the Access signature and confines each principal to its a
   })).status, 404);
 });
 
-test("workerd loads cloudflare:sockets and runs the adapter against a synthetic SMTP peer only", async () => {
+test("workerd runs the private REST adapter against mock HTTPS only", async () => {
   const invoke = (authorization, body) => runtime.dispatchFetch(origin + "/synthetic-adapter/send", {
     method: "POST", headers: { authorization }, body: JSON.stringify(body),
   });
@@ -354,6 +404,74 @@ test("workerd loads cloudflare:sockets and runs the adapter against a synthetic 
   const response = await invoke("Bearer " + transportProof, message);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { status: "accepted", reference: message.outreach_id });
+  assert.deepEqual(providerSends, [{
+    to: [message.to], displayName: "Muffin Data", subject: "Approved", text: "Synthetic only\n\nReference: " + message.outreach_id,
+  }]);
+});
+
+test("Hostinger webhook requires canonical HTTPS and Bearer and commits exact replays only once", async () => {
+  const notify = (authorization, body, baseUrl = origin) => runtime.dispatchFetch(baseUrl + "/api/webhooks/hostinger", {
+    method: "POST", headers: { authorization, "content-type": "application/json" }, body,
+  });
+  assert.equal((await notify("Bearer wrong", "{}")).status, 401);
+  assert.equal((await notify("Bearer " + webhookBearer, "{}", "https://muffindata.online")).status, 404);
+  assert.equal((await notify("Bearer " + webhookBearer, "{")).status, 400);
+  assert.equal((await notify("Bearer " + webhookBearer, " ".repeat(65537))).status, 413);
+  const results = await Promise.all(Array.from({ length: 8 }, () => notify("Bearer " + webhookBearer, '{"sample":true}')));
+  assert.ok(results.every((response) => response.status === 200));
+  assert.equal(await db.prepare("SELECT count(*) AS total FROM hostinger_webhook_hints").first("total"), 1);
+  assert.equal(await db.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 0);
+  assert.equal(providerSends.length, 0);
+});
+
+test("Inbox reconciliation is operator-only and D1 deduplicates trusted RFC Message-IDs", async () => {
+  const check = (token) => runtime.dispatchFetch(origin + "/internal/mail/inbox", {
+    method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ page: 1, since: "2026-12-08" }),
+  });
+  assert.equal((await check(emailToken)).status, 403);
+  assert.equal(inboxRequests.length, 0);
+  const first = await check(operatorToken);
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { ok: true, page: 1, total_pages: 1, examined: 3, needs_review: 1, inserted: 1 });
+  assert.equal((await (await check(operatorToken)).json()).inserted, 0);
+  assert.equal(await db.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 1);
+  assert.equal(providerSends.length, 0);
+});
+
+test("Sent evidence uses the pinned dispatch recipient and never infers non-acceptance", async () => {
+  transportStatus = "lost_response";
+  const recipient = await prospect("alpha");
+  const { outreach_id } = await (await reserve("alpha")).json();
+  assert.equal((await outreach("outreach/dispatch", { outreach_id })).status, 503);
+  const evidence = (token) => outreach("mail/sent-evidence", { outreach_id }, token);
+  assert.equal((await evidence(emailToken)).status, 403);
+  assert.equal((await evidence(operatorToken)).status, 409);
+  assert.equal(await db.prepare("SELECT state FROM outreach_ledger").first("state"), "ambiguous");
+  await db.prepare("UPDATE prospect_queue SET business_email_norm = 'changed@example.test'").run();
+  sentProof = recipient;
+  assert.equal((await evidence(operatorToken)).status, 200);
+  assert.equal(await db.prepare("SELECT state FROM outreach_ledger").first("state"), "reconciled_sent");
+  assert.equal(await db.prepare("SELECT provider_message_ref FROM outreach_ledger").first("provider_message_ref"),
+    "hostinger-sent-" + "a".repeat(64));
+  assert.equal(dispatches.length, 1);
+});
+
+test("CRM link review only verifies an exact existing contact and cannot create a duplicate", async () => {
+  const message_digest = "b".repeat(64);
+  await db.prepare("INSERT INTO hostinger_inbox_messages VALUES (?1, 17, 'sender@example.test', ?2, ?2)")
+    .bind(message_digest, clock).run();
+  const check = (token) => outreach("mail/crm-link", { message_digest }, token);
+  assert.equal((await check(readToken)).status, 403);
+  assert.equal((await (await check(operatorToken)).json()).status, "link_requires_review");
+  await db.prepare(`INSERT INTO crm_lead_links (email, hubspot_contact_id, classification)
+    VALUES ('sender@example.test', '123', 'genuine')`).run();
+  assert.equal((await (await check(operatorToken)).json()).status, "crm_unverified");
+  crmContact = { id: "123", archived: false, properties: { email: "wrong@example.test" } };
+  assert.equal((await (await check(operatorToken)).json()).status, "crm_unverified");
+  crmContact.properties.email = "sender@example.test";
+  assert.equal((await (await check(operatorToken)).json()).status, "link_verified");
+  assert.equal(await db.prepare("SELECT count(*) AS total FROM crm_lead_links").first("total"), 1);
 });
 
 test("signed Resend events are idempotent and join to separate acknowledgement and team receipts", async () => {
@@ -394,7 +512,7 @@ test("signed Resend events are idempotent and join to separate acknowledgement a
   assert.equal(await db.prepare("SELECT count(*) AS total FROM email_suppressions").first("total"), 0);
 });
 
-test("an isolated synthetic backup preserves its dynamically captured baseline through both migrations", async () => {
+test("an isolated synthetic backup preserves its dynamically captured baseline through three migrations", async () => {
   // Construct a synthetic baseline export without touching any account or file backup.
   const baseline = (await Promise.all(baseMigrations.map((name) => readSql("migrations/" + name)))).join("\n");
   await applySql(baseline + "\nINSERT INTO submissions (id, kind, email, payload) VALUES ('synthetic-baseline','contact','example@example.test','{}');", restore);
@@ -411,11 +529,14 @@ test("an isolated synthetic backup preserves its dynamically captured baseline t
   await applyMigration(governanceMigration, restore);
   assert.equal(await restore.prepare("SELECT gate_id FROM outreach_send_gate").first("gate_id"), 1);
   await applyMigration(deliveryMigration, restore);
+  await applyMigration(hostingerMigration, restore);
   assert.deepEqual(await baselineCounts(), countBefore);
   assert.deepEqual((await migrationHistory()).slice(0, historyBefore.length), historyBefore);
   assert.equal(await restore.prepare("SELECT count(*) AS n FROM transactional_email_events").first("n"), 0);
   await applySql(await readSql("rollbacks/0005_outreach_governance_rollback.sql"), restore);
-  assert.deepEqual((await migrationHistory()).map(({ name }) => name), [...historyBefore.map(({ name }) => name), deliveryMigration]);
+  assert.deepEqual((await migrationHistory()).map(({ name }) => name),
+    [...historyBefore.map(({ name }) => name), deliveryMigration, hostingerMigration]);
   assert.deepEqual(await baselineCounts(), countBefore);
   assert.equal(await restore.prepare("SELECT count(*) AS total FROM sqlite_master WHERE name = 'outreach_ledger'").first("total"), 0);
+  assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 0);
 });
