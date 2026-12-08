@@ -18,6 +18,7 @@ import { canonicalRedirect } from "../shared/canonical";
 import { sendMail, layout, table, textTable, esc } from "./email";
 
 import { handleInternalRequest } from "./internal-routes.js";
+import { receiveResendEvent } from "./resend-events.js";
 
 const MAX_BODY = 48 * 1024;
 const RATE_LIMIT_PER_HOUR = 6;
@@ -62,8 +63,27 @@ async function readBody(req) {
     return { ok: false, res: json({ ok: false, error: "Unsupported content type." }, 415) };
   const len = Number(req.headers.get("Content-Length") || 0);
   if (len > MAX_BODY) return { ok: false, res: json({ ok: false, error: "Submission too large." }, 413) };
-  const raw = await req.text();
-  if (raw.length > MAX_BODY) return { ok: false, res: json({ ok: false, error: "Submission too large." }, 413) };
+  const reader = req.body?.getReader();
+  const decoder = new TextDecoder();
+  let raw = "";
+  let bytes = 0;
+  if (reader) {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > MAX_BODY) {
+          await reader.cancel();
+          return { ok: false, res: json({ ok: false, error: "Submission too large." }, 413) };
+        }
+        raw += decoder.decode(value, { stream: true });
+      }
+      raw += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+  }
   try { return { ok: true, body: JSON.parse(raw) }; }
   catch { return { ok: false, res: json({ ok: false, error: "Invalid request." }, 400) }; }
 }
@@ -97,7 +117,7 @@ const NOT_AN_AGREEMENT = `<p style="font-size:13px;line-height:1.6;color:#707070
 
 async function handleSubmission(kind, req, env) {
   const form = FORMS[kind];
-  if (!form) return json({ ok: false, error: "Not found." }, 404);
+  if (!Object.hasOwn(FORMS, kind)) return json({ ok: false, error: "Not found." }, 404);
   const parsedBody = await readBody(req);
   if (!parsedBody.ok) return parsedBody.res;
 
@@ -109,15 +129,22 @@ async function handleSubmission(kind, req, env) {
   const ipHash = await hashIp(req.headers.get("CF-Connecting-IP") || "unknown", env.IP_SALT);
   const id = newId(form.prefix);
   const payload = Object.fromEntries(Object.entries(d).filter(([k]) => !SKIP.has(k)));
+  const payloadJson = JSON.stringify(payload);
   const name = d.fullName ?? d.contactPerson ?? null;
   const company = d.company ?? d.organisation ?? null;
+  const recentDuplicate = `kind = ?1 AND payload = ?2
+    AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')`;
   const insert = await env.DB.prepare(
-    `INSERT INTO submissions (id, kind, full_name, email, company, country, industry, payload, ip_hash, user_agent) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10
+    `INSERT INTO submissions (id, kind, full_name, email, company, country, industry, payload, ip_hash, user_agent) SELECT ?3,?1,?4,?5,?6,?7,?8,?2,?9,?10
     WHERE (SELECT COUNT(*) FROM submissions
-           WHERE ip_hash = ?9 AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')) < ?11`,
-  ).bind(id, kind, name, d.email, company, d.country || null, d.industry || null, JSON.stringify(payload), ipHash, (req.headers.get("User-Agent") || "").slice(0, 300), RATE_LIMIT_PER_HOUR).run();
-  if (insert?.meta?.changes === 0)
+           WHERE ip_hash = ?9 AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')) < ?11
+      AND NOT EXISTS (SELECT 1 FROM submissions WHERE ${recentDuplicate})`,
+  ).bind(kind, payloadJson, id, name, d.email, company, d.country || null, d.industry || null, ipHash, (req.headers.get("User-Agent") || "").slice(0, 300), RATE_LIMIT_PER_HOUR).run();
+  if (insert?.meta?.changes === 0) {
+    const duplicate = await env.DB.prepare(`SELECT 1 FROM submissions WHERE ${recentDuplicate} LIMIT 1`).bind(kind, payloadJson).first();
+    if (duplicate) return json({ ok: false, error: "An identical submission was already received." }, 409);
     return json({ ok: false, error: "Too many submissions from your network. Please try again later or email hello@muffindata.online." }, 429);
+  }
   if (insert?.meta?.changes !== 1) throw new Error("submission_write_unconfirmed");
 
   const rows = [["Reference", id], ["Form", form.label], ...Object.entries(payload).map(([k, v]) => [LABELS[k] ?? k, v])];
@@ -126,17 +153,27 @@ async function handleSubmission(kind, req, env) {
   const [team, acked] = await Promise.all([
     sendMail(env, {
       to: env.MAIL_TO, replyTo: d.email,
+      submissionId: id, purpose: "team",
+      idempotencyKey: `submission-team/${id}`,
       subject: `${form.label} — ${company ?? name} (${id})`,
       html: layout(form.label, table(rows)),
       text: `${form.label}\n\n${textTable(rows)}`,
     }),
     sendMail(env, {
       to: d.email, replyTo: env.MAIL_TO, subject: ack.subject,
+      submissionId: id, purpose: "ack",
+      idempotencyKey: `submission-ack/${id}`,
       html: layout(`Thank you, ${first}.`, `<p style="font-size:15px;line-height:1.6">${ack.body(d)}</p><p style="font-size:15px;line-height:1.6">Your reference is <strong>${id}</strong>.</p>${kind === "sell" || kind === "evaluation" ? NOT_AN_AGREEMENT : ""}`),
       text: `${ack.body(d).replace(/<[^>]+>/g, "")}\nReference: ${id}\n\nMuffin Data — hello@muffindata.online`,
     }),
   ]);
-  if (team) await env.DB.prepare(`UPDATE submissions SET email_notified = 1 WHERE id = ?1`).bind(id).run();
+  if (team) {
+    try {
+      await env.DB.prepare(`UPDATE submissions SET email_notified = 1 WHERE id = ?1`).bind(id).run();
+    } catch {
+      console.error("Submission notification status could not be recorded");
+    }
+  }
   return json({ ok: true, id, emailed: acked }, 201);
 }
 
@@ -157,6 +194,10 @@ const site = {
     const target = canonicalRedirect(url);
     if (target) return new Response(null, { status: 301, headers: { Location: target, "Cache-Control": "public, max-age=3600" } });
 
+    if (url.pathname === "/api/webhooks/resend" && url.protocol === "https:") {
+      return receiveResendEvent(req, env);
+    }
+
     if (url.pathname.startsWith("/api/")) {
       try {
         if (url.pathname === "/api/health") return json({ ok: true, service: "muffin-data", time: new Date().toISOString() });
@@ -166,8 +207,8 @@ const site = {
         if (req.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
         if (!originAllowed(req, env)) return json({ ok: false, error: "Forbidden." }, 403);
         return await handleSubmission(m[1], req, env);
-      } catch (e) {
-        console.error("API error", e);
+      } catch {
+        console.error("Submission request failed");
         return json({ ok: false, error: "Something went wrong on our side. Please try again, or email hello@muffindata.online." }, 500);
       }
     }

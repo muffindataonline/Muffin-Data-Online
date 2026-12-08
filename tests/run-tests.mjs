@@ -689,13 +689,13 @@ await test('T41', 'Ledger ownership cannot be forged', 'CHECK blocks forge; unkn
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: `Bearer ${TOKEN}`,
-      'x-workflow-id': EMAIL_DESK_WORKFLOW,
+      authorization: 'Bearer synthetic-operator-token',
     },
-    body: JSON.stringify({ outreach_id: 'out_does_not_exist', state: 'accepted' }),
+    body: JSON.stringify({ outreach_id: 'out_does_not_exist', state: 'reconciled_sent' }),
   });
   const res = await handleInternalRequest(req, {
     DB: db,
+    INTERNAL_TOKEN_OUTREACH_OPERATOR: 'synthetic-operator-token',
     INTERNAL_TOKEN_EMAIL_DESK: TOKEN,
     INTERNAL_TOKEN_COMMERCIAL_DESK: TOKEN_COMMERCIAL,
     INTERNAL_TOKEN_EXEC_REPORT: TOKEN_EXEC,

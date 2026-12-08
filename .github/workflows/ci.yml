@@ -32,6 +32,8 @@ jobs:
         run: npm test
       - name: Offline outreach governance tests
         run: npm run test:outreach
+      - name: Local Workers and D1 tests
+        run: npm run test:workers
       - name: Build (SSR + prerender)
         run: npm run build
       - name: Release checks on the built site (SEO, canonicals, redirects)

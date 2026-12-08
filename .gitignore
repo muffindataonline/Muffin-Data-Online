@@ -10,6 +10,10 @@ dist-preview
 
 # Private outreach operational data and exports
 /private/
+/backups/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 /seeds/0001_initial_prospects.sql
 *.sql.gz
 *.dump

@@ -25,7 +25,8 @@
  * Endpoints (all POST, all authenticated, all fail-closed):
  *   POST /internal/outreach/readiness-check
  *   POST /internal/outreach/reserve
- *   POST /internal/outreach/outcome
+ *   POST /internal/outreach/dispatch
+ *   POST /internal/outreach/outcome (operator reconciliation)
  *   POST /internal/suppressions/import
  *   POST /internal/suppressions/screen
  *   GET  /internal/outreach/status
@@ -35,7 +36,6 @@ import {
   readinessCheck,
   reserveSend,
   recordSendOutcome,
-  OUTCOME_STATES,
   importSuppressions,
   screenSuppression,
   screenDuplicates,
@@ -54,6 +54,8 @@ import {
 
 const RATE_LIMIT_PER_MINUTE = 30;
 const MAX_BODY_BYTES = 64 * 1024;
+const RECONCILIATION_OPERATOR = 'muffin-data-outreach-operator';
+const OPERATOR_STATES = ['expired', 'reconciled_sent', 'reconciled_not_sent'];
 
 /* --------------------------- helpers --------------------------- */
 
@@ -153,7 +155,8 @@ async function rateLimit(db, key, at) {
 const ROUTE_POLICY = {
   '/internal/outreach/readiness-check': [EMAIL_DESK_WORKFLOW, COMMERCIAL_DESK_WORKFLOW, EXEC_REPORT_WORKFLOW],
   '/internal/outreach/reserve': [EMAIL_DESK_WORKFLOW],
-  '/internal/outreach/outcome': [EMAIL_DESK_WORKFLOW],
+  '/internal/outreach/dispatch': [EMAIL_DESK_WORKFLOW],
+  '/internal/outreach/outcome': [RECONCILIATION_OPERATOR],
   // Suppression import is a BUSINESS-DATA write. Email Desk only.
   // Commercial Desk and Executive Report are strictly read-only.
   '/internal/suppressions/import': [EMAIL_DESK_WORKFLOW],
@@ -171,6 +174,7 @@ const WORKFLOW_TOKEN_ENV = {
   [EMAIL_DESK_WORKFLOW]: 'INTERNAL_TOKEN_EMAIL_DESK',
   [COMMERCIAL_DESK_WORKFLOW]: 'INTERNAL_TOKEN_COMMERCIAL_DESK',
   [EXEC_REPORT_WORKFLOW]: 'INTERNAL_TOKEN_EXEC_REPORT',
+  [RECONCILIATION_OPERATOR]: 'INTERNAL_TOKEN_OUTREACH_OPERATOR',
 };
 
 /** Returns the workflow id whose token matched, or null. Fails closed. */
@@ -189,6 +193,46 @@ function resolveWorkflow(request, env) {
     }
   }
   return matched;
+}
+
+async function dispatch(db, env, outreachId, clock) {
+  if (env.OUTREACH_SENDING_ENABLED !== 'true' || !env.OUTREACH_TRANSPORT?.fetch) {
+    return json({ ok: false, error: 'sending_unavailable' }, 503);
+  }
+  const claim = await recordSendOutcome(db, { outreachId, state: 'sending', now: clock(), includeMessage: true });
+  if (!claim.ok) return json(claim, 409);
+  if (!claim.message || normalizeEmail(claim.message.to) !== claim.message.to ||
+      /[\r\n]/.test(claim.message.subject)) {
+    await recordSendOutcome(db, { outreachId, state: 'failed', errorDetail: 'invalid_stored_message', now: clock() });
+    return json({ ok: false, error: 'invalid_stored_message' }, 409);
+  }
+
+  let state = 'ambiguous';
+  let providerRef;
+  let errorDetail;
+  try {
+    const response = await env.OUTREACH_TRANSPORT.fetch(new Request('https://outreach-transport.internal/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...claim.message, outreach_id: outreachId }),
+      redirect: 'manual',
+    }));
+    if (response.ok) {
+      const result = await response.json();
+      if (result.status === 'accepted' && isSafeId(result.reference, 200)) {
+        state = 'accepted';
+        providerRef = result.reference;
+      } else if (result.status === 'temporary_rejection' || result.status === 'permanent_rejection') {
+        state = 'failed';
+        errorDetail = result.status;
+      }
+    }
+  } catch {
+    // A timeout or lost response can follow acceptance. Keep the gate closed.
+  }
+  const outcome = await recordSendOutcome(db, { outreachId, state, providerRef, errorDetail, now: clock() });
+  if (!outcome.ok) return json(blockedResult([REASON_CODES.DATA_SOURCE_UNAVAILABLE]), 503);
+  return json({ ...outcome, ok: state === 'accepted' }, state === 'accepted' ? 202 : 503);
 }
 
 /* --------------------------- handler --------------------------- */
@@ -280,29 +324,32 @@ export async function handleInternalRequest(request, env, clock = () => new Date
         return json({ ok: res.eligible === true, ...res }, res.eligible ? 201 : 409);
       }
 
+      case '/internal/outreach/dispatch': {
+        const body = await readJson(request);
+        if (!isSafeId(body.outreach_id)) return json({ ok: false, error: 'invalid_outreach_id' }, 400);
+        return await dispatch(db, env, body.outreach_id, clock);
+      }
+
       case '/internal/outreach/outcome': {
         const body = await readJson(request);
         if (!isSafeId(body.outreach_id)) return json({ ok: false, error: 'invalid_outreach_id' }, 400);
-        if (!OUTCOME_STATES.includes(body.state)) {
-          return json({ ok: false, error: 'invalid_state', allowed: OUTCOME_STATES }, 400);
+        if (!OPERATOR_STATES.includes(body.state)) {
+          return json({ ok: false, error: 'invalid_state', allowed: OPERATOR_STATES }, 400);
         }
-        // A workflow may only record the outcome of a send it owns. This closes
-        // the last path by which a non-sending workflow could influence the gate.
         const ledgerRow = await db
           .prepare(`SELECT sending_workflow FROM outreach_ledger WHERE outreach_id = ?1`)
           .bind(body.outreach_id)
           .first();
         if (!ledgerRow) return json({ ok: false, error: 'outreach_not_found' }, 404);
-        if (ledgerRow.sending_workflow !== workflowId) {
+        if (ledgerRow.sending_workflow !== EMAIL_DESK_WORKFLOW) {
           return json({ ok: false, error: 'forbidden', reason: REASON_CODES.WORKFLOW_NOT_AUTHORIZED }, 403);
         }
         const res = await recordSendOutcome(db, {
           outreachId: body.outreach_id,
           state: body.state,
-          providerRef: typeof body.provider_ref === 'string' ? body.provider_ref.slice(0, 200) : null,
-          errorDetail: typeof body.error_detail === 'string' ? body.error_detail.slice(0, 500) : null,
+          providerRef: isSafeId(body.provider_ref, 200) ? body.provider_ref : null,
           now: clock(),
-          workflowId,
+          workflowId: EMAIL_DESK_WORKFLOW,
         });
         if (!res.ok) return json(res, 409);
         await appendAudit(db, {
@@ -361,7 +408,8 @@ export async function handleInternalRequest(request, env, clock = () => new Date
           }
           const d = email && domain ? await screenDuplicates(db, { emailNorm: email, domainNorm: domain }) : { blocked: false, reasons: [], evidence: {} };
           return {
-            eligible: !s.blocked && !d.blocked,
+            eligible: false,
+            screening_clear: !s.blocked && !d.blocked,
             suppressed: s.blocked,
             duplicate: d.blocked,
             blocking_reasons: [...new Set([...s.reasons, ...d.reasons])],

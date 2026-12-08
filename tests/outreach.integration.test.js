@@ -2,42 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index.js";
 import { ShimD1 } from "./d1-shim.mjs";
-import * as opts from "../shared/options.js";
-import { COUNTRIES } from "../shared/countries.js";
-
-const base = {
-  fullName: "Synthetic Tester", email: "tester@example.test", company: "Fixture Co",
-  organisation: "Fixture Co", phone: "+12025550123", country: COUNTRIES[0], consent: true,
-  description: "Synthetic records only, used to exercise the form validation and storage path.",
-  industry: opts.INDUSTRY_OPTIONS[0], volume: "100 synthetic rows",
-};
-const fixtures = {
-  sell: {
-    designation: "Test lead", employees: opts.EMPLOYEE_BANDS[0], yearsInOperation: opts.YEARS_IN_OPERATION[0],
-    dataTypes: [opts.DATA_CATEGORIES[0]], dateRange: "2025", formats: [opts.DATA_FORMATS[0]],
-    updateFrequency: opts.UPDATE_FREQUENCY[0], generationMethod: "Synthetic fixture generator",
-    ownsData: opts.OWNERSHIP[0], authorityToSell: opts.AUTHORITY[0], personalInfo: opts.YES_NO_UNSURE[0],
-    confidentialThirdParty: opts.YES_NO_UNSURE[0], previouslyLicensed: opts.PRIOR_LICENSING[0],
-    contractualRestrictions: opts.YES_NO_UNSURE[0], availableExclusively: opts.YES_NO_UNSURE[0],
-    exclusivityInterest: opts.EXCLUSIVITY_INTEREST[0], commercialArrangement: opts.COMMERCIAL_ARRANGEMENTS[0],
-    submissionTerms: true,
-  },
-  evaluation: {
-    dataCategory: opts.DATA_CATEGORIES[0], period: "2025", format: opts.DATA_FORMATS[0],
-    rightsConfirmation: opts.RIGHTS_CONFIRMATION[0], existingLicensing: opts.EXISTING_LICENSING[0],
-    preferredContact: opts.CONTACT_METHODS[0],
-  },
-  partner: {
-    contactPerson: "Synthetic Tester", partnerCategory: opts.PARTNER_CATEGORIES[0],
-    sourcingCapability: "Generated synthetic fixtures", modalities: [opts.MODALITIES[0]],
-    consentRightsProcesses: "No personal or confidential data",
-  },
-  "ai-developer": {
-    modalities: [opts.MODALITIES[0]], requirements: "Synthetic example, without any real dataset requirements.",
-    timeline: opts.AI_TIMELINES[0], licensingModel: opts.AI_LICENSING_MODELS[0],
-  },
-  contact: { topic: opts.CONTACT_TOPICS[0], message: "Isolated synthetic contact submission." },
-};
+import { base, fixtures } from "./submission-fixtures.js";
 
 const migrations = ["0001_init.sql", "0002_contact.sql", "0003_quotes.sql", "0004_submissions.sql"];
 const migrate = (name) => readFileSync(new URL("../migrations/" + name, import.meta.url), "utf8");
@@ -79,7 +44,9 @@ describe("isolated development and staging forms", () => {
 
   it("accepts exactly six concurrent submissions per hashed IP", async () => {
     const env = { DB: db, APP_ENV: "staging" };
-    const requests = Array.from({ length: 12 }, () => worker.fetch(request("/api/submissions/contact", "staging.muffindata.online", { ...base, ...fixtures.contact }), env));
+    const requests = Array.from({ length: 12 }, (_, i) => worker.fetch(request("/api/submissions/contact", "staging.muffindata.online", {
+      ...base, ...fixtures.contact, message: `Isolated synthetic submission ${i}.`,
+    }), env));
     const responses = await Promise.all(requests);
     expect(responses.filter((response) => response.status === 201)).toHaveLength(6);
     expect(responses.filter((response) => response.status === 429)).toHaveLength(6);

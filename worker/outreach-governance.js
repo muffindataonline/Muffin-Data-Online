@@ -335,7 +335,7 @@ export async function screenDuplicates(db, { emailNorm, domainNorm, companyName,
   const crmDomain = await db
     .prepare(
       `SELECT review_id, status FROM crm_duplicate_review
-        WHERE match_type = 'domain' AND match_key = ?1 AND status = 'open'`
+        WHERE match_type = 'domain' AND match_key = ?1 AND status IN ('open','confirmed_duplicate','merged_manually')`
     )
     .bind(domainNorm)
     .all();
@@ -454,7 +454,8 @@ export async function readinessCheck(db, opts) {
     fail('operational_readiness', REASON_CODES.QUALIFICATION_INCOMPLETE, 'operational_readiness_status or recipient');
 
   // 8. Lawful basis
-  if (p.lawful_outreach_basis && p.lawful_outreach_assessed_at) pass('lawful_basis');
+  if (p.lawful_outreach_basis?.trim() && Number.isFinite(Date.parse(p.lawful_outreach_assessed_at)) &&
+      Date.parse(p.lawful_outreach_assessed_at) <= Date.parse(now)) pass('lawful_basis');
   else fail('lawful_basis', REASON_CODES.LAWFUL_BASIS_MISSING, 'lawful_outreach_basis + lawful_outreach_assessed_at');
 
   // 9. Draft
@@ -584,7 +585,7 @@ const CURRENT_PROSPECT = `
   AND p.business_email_norm IS NOT NULL AND p.company_domain_norm IS NOT NULL
   AND p.contact_verification_status IN ('published_verified','authorized_verified')
   AND p.contact_source_url IS NOT NULL AND p.source_verified_at IS NOT NULL
-  AND p.lawful_outreach_basis IS NOT NULL AND p.lawful_outreach_assessed_at IS NOT NULL
+  AND length(trim(p.lawful_outreach_basis)) > 0 AND julianday(p.lawful_outreach_assessed_at) <= julianday(?1)
   AND length(trim(p.email_draft_subject)) > 0 AND length(trim(p.email_draft_body)) > 0
   AND p.draft_verified_at IS NOT NULL AND p.suppression_status = 'clear'
   AND p.contact_duplicate_status = 'clear' AND p.company_duplicate_status = 'clear'
@@ -599,7 +600,8 @@ const CURRENT_PROSPECT = `
     AND (d.business_email_norm = p.business_email_norm OR d.company_domain_norm = p.company_domain_norm))
   AND NOT EXISTS (SELECT 1 FROM crm_lead_links c WHERE c.email = p.business_email_norm COLLATE NOCASE)
   AND NOT EXISTS (SELECT 1 FROM crm_duplicate_review c
-    WHERE c.match_type = 'domain' AND c.match_key = p.company_domain_norm AND c.status = 'open')
+    WHERE c.match_type = 'domain' AND c.match_key = p.company_domain_norm
+      AND c.status IN ('open','confirmed_duplicate','merged_manually'))
   AND NOT EXISTS (SELECT 1 FROM outreach_ledger h WHERE h.prospect_id = p.prospect_id AND h.state = 'reconciled_sent')`;
 
 export async function reserveSend(db, { prospectId, workflowId, idempotencyKey, now }) {
@@ -621,9 +623,10 @@ export async function reserveSend(db, { prospectId, workflowId, idempotencyKey, 
      WHERE p.prospect_id = ?6 AND (g.last_send_at IS NULL OR g.last_send_at <= ?7)
        AND NOT EXISTS (SELECT 1 FROM outreach_ledger WHERE state NOT IN ('reconciled_sent','reconciled_not_sent'))
        AND ${CURRENT_PROSPECT}
-    ON CONFLICT(idempotency_key) DO NOTHING`
-  ).bind(at, outreachId, idempotencyKey, workflowId, expiresAt, prospectId, cutoff).run();
-  if (result?.meta?.changes === 1) return { reserved: true, outreach_id: outreachId, reservation_expires_at: expiresAt };
+    ON CONFLICT(idempotency_key) DO NOTHING
+    RETURNING outreach_id`
+  ).bind(at, outreachId, idempotencyKey, workflowId, expiresAt, prospectId, cutoff).first();
+  if (result) return { reserved: true, outreach_id: outreachId, reservation_expires_at: expiresAt };
   if (await replay()) return { reserved: false, reasons: [REASON_CODES.IDEMPOTENCY_REPLAY] };
   const current = await readinessCheck(db, { prospectId, workflowId, now: at });
   return { reserved: false, reasons: current.eligible ? [REASON_CODES.DATA_SOURCE_UNAVAILABLE] : current.blocking_reasons };
@@ -636,11 +639,11 @@ const PRIOR_STATES = new Map([
   ['failed', ['sending']],
   ['expired', ['reserved']],
   ['reconciled_sent', ['sending','accepted','ambiguous','failed']],
-  ['reconciled_not_sent', ['reserved','expired','sending','ambiguous','failed']],
+  ['reconciled_not_sent', ['reserved','expired','failed']],
 ]);
 export const OUTCOME_STATES = [...PRIOR_STATES.keys()];
 
-export async function recordSendOutcome(db, { outreachId, state, providerRef, errorDetail, now, workflowId = EMAIL_DESK_WORKFLOW }) {
+export async function recordSendOutcome(db, { outreachId, state, providerRef, errorDetail, now, workflowId = EMAIL_DESK_WORKFLOW, includeMessage = false }) {
   const priorStates = PRIOR_STATES.get(state);
   if (!priorStates || workflowId !== EMAIL_DESK_WORKFLOW) return { ok: false, error: 'invalid_transition' };
   if (state.startsWith('reconciled_') && !providerRef?.trim()) return { ok: false, error: 'reconciliation_evidence_required' };
@@ -662,10 +665,16 @@ export async function recordSendOutcome(db, { outreachId, state, providerRef, er
         AND (?2 <> 'sending' OR (reservation_expires_at > ?1 AND
             EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id = 1 AND last_outreach_id = ?5) AND
             EXISTS (SELECT 1 FROM prospect_queue p WHERE p.prospect_id = outreach_ledger.prospect_id
-                    AND ${CURRENT_PROSPECT})))`
-  ).bind(at, state, providerRef ?? null, errorDetail ?? null, outreachId, workflowId, JSON.stringify(priorStates)).run();
-  if (result?.meta?.changes !== 1) return { ok: false, error: 'invalid_transition_or_reservation' };
-  return { ok: true, outreach_id: outreachId, state };
+                    AND ${CURRENT_PROSPECT})))
+      RETURNING outreach_id, CASE WHEN ?8 AND state = 'sending' THEN
+        (SELECT json_object('to', business_email_norm, 'subject', email_draft_subject, 'text', email_draft_body)
+           FROM prospect_queue WHERE prospect_queue.prospect_id = outreach_ledger.prospect_id)
+      END AS message`
+  ).bind(at, state, providerRef ?? null, errorDetail ?? null, outreachId, workflowId, JSON.stringify(priorStates), includeMessage ? 1 : 0).first();
+  if (!result) return { ok: false, error: 'invalid_transition_or_reservation' };
+  const outcome = { ok: true, outreach_id: outreachId, state };
+  if (includeMessage && result.message) outcome.message = JSON.parse(result.message);
+  return outcome;
 }
 
 /* ------------------------------------------------------------------ */
