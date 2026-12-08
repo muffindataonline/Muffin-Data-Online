@@ -34,6 +34,7 @@ export const BUSINESS_TABLES = Object.freeze([
   'outreach_ledger',
   'outreach_send_gate',
   'crm_duplicate_review',
+  'crm_evidence_checkpoint',
 ]);
 
 export const TELEMETRY_TABLES = Object.freeze(['outreach_audit_log', 'internal_rate_limit']);
@@ -390,6 +391,32 @@ export async function readSendGate(db) {
  * @param {D1Database} db
  * @param {{ prospectId: string, workflowId: string, now?: string, senderIdentity?: string }} opts
  */
+export const CRM_SNAPSHOT_SQL = `SELECT COALESCE(json_group_array(json_array(email, hubspot_contact_id,
+  submission_id, inbox_uid, classification, verified_at)), '[]') AS snapshot
+  FROM (SELECT * FROM crm_lead_links ORDER BY email COLLATE NOCASE)`;
+
+async function verifiedCrmSnapshot(db, now) {
+  const checkpoint = await db.prepare(`SELECT snapshot_sha256 FROM crm_evidence_checkpoint
+    WHERE checkpoint_id = 1 AND julianday(verified_at) <= julianday(?1)
+      AND julianday(verified_at) > julianday(?1, '-24 hours')`).bind(now).first();
+  if (!checkpoint) return null;
+  const { snapshot } = await db.prepare(CRM_SNAPSHOT_SQL).first();
+  const rows = JSON.parse(snapshot);
+  if (rows.some(([email, contactId, , , classification, verified]) =>
+    !normalizeEmail(email) || !contactId?.trim() || !classification?.trim() ||
+    !Number.isFinite(Date.parse(verified)) || Date.parse(verified) > Date.parse(now))) return null;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot)));
+  const hash = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return hash === checkpoint.snapshot_sha256 ? { snapshot, hash } : null;
+}
+
+const verifiedCrmAtWrite = (snapshotParam, hashParam) => `
+  AND (${CRM_SNAPSHOT_SQL}) = ${snapshotParam}
+  AND EXISTS (SELECT 1 FROM crm_evidence_checkpoint c
+    WHERE c.checkpoint_id = 1 AND c.snapshot_sha256 = ${hashParam}
+      AND julianday(c.verified_at) <= julianday(?1)
+      AND julianday(c.verified_at) > julianday(?1, '-24 hours'))`;
+
 export async function readinessCheck(db, opts) {
   const now = opts.now ?? new Date().toISOString();
   const passed = [];
@@ -457,6 +484,10 @@ export async function readinessCheck(db, opts) {
   if (p.lawful_outreach_basis?.trim() && Number.isFinite(Date.parse(p.lawful_outreach_assessed_at)) &&
       Date.parse(p.lawful_outreach_assessed_at) <= Date.parse(now)) pass('lawful_basis');
   else fail('lawful_basis', REASON_CODES.LAWFUL_BASIS_MISSING, 'lawful_outreach_basis + lawful_outreach_assessed_at');
+  if (!p.consent_evidence_ref?.trim() || !Number.isFinite(Date.parse(p.consent_verified_at)) ||
+      Date.parse(p.consent_verified_at) > Date.parse(now)) {
+    fail('consent', REASON_CODES.LAWFUL_BASIS_MISSING, 'consent_evidence_ref + consent_verified_at');
+  }
 
   // 9. Draft
   if (p.email_draft_subject && p.email_draft_body && p.email_draft_body.trim().length > 0) pass('draft_present');
@@ -476,6 +507,8 @@ export async function readinessCheck(db, opts) {
   else fail('contact_duplicate', p.contact_duplicate_status === 'ambiguous' ? REASON_CODES.DUPLICATE_AMBIGUOUS : REASON_CODES.CONTACT_DUPLICATE, 'contact_duplicate_status');
 
   // 12. Live duplicate re-screen (defence in depth)
+  const crm = Object.hasOwn(opts, 'crmEvidence') ? opts.crmEvidence : await verifiedCrmSnapshot(db, now);
+  if (!crm) fail('crm_evidence', REASON_CODES.DATA_SOURCE_UNAVAILABLE, 'fresh_matching_crm_snapshot');
   const dup = await screenDuplicates(db, {
     emailNorm: p.business_email_norm,
     domainNorm: p.company_domain_norm,
@@ -529,7 +562,9 @@ export async function readinessCheck(db, opts) {
     pass('next_contact_due');
   }
 
-  const contacted = await db.prepare("SELECT 1 FROM outreach_ledger WHERE prospect_id = ?1 AND state = 'reconciled_sent' LIMIT 1").bind(p.prospect_id).first();
+  const contacted = await db.prepare(`SELECT 1 FROM outreach_ledger WHERE prospect_id = ?1
+    AND (state = 'reconciled_sent' OR error_detail LIKE 'permanent_rejection:recipient:%'
+      OR error_detail LIKE 'permanent_rejection:acceptance:%') LIMIT 1`).bind(p.prospect_id).first();
   if (contacted) fail('previous_governed_send', REASON_CODES.PREVIOUS_OUTREACH, 'confirmed outreach already exists');
 
   // 16. Rolling 60-minute restriction + unreconciled sends
@@ -586,6 +621,7 @@ const CURRENT_PROSPECT = `
   AND p.contact_verification_status IN ('published_verified','authorized_verified')
   AND p.contact_source_url IS NOT NULL AND p.source_verified_at IS NOT NULL
   AND length(trim(p.lawful_outreach_basis)) > 0 AND julianday(p.lawful_outreach_assessed_at) <= julianday(?1)
+  AND length(trim(p.consent_evidence_ref)) > 0 AND julianday(p.consent_verified_at) <= julianday(?1)
   AND length(trim(p.email_draft_subject)) > 0 AND length(trim(p.email_draft_body)) > 0
   AND p.draft_verified_at IS NOT NULL AND p.suppression_status = 'clear'
   AND p.contact_duplicate_status = 'clear' AND p.company_duplicate_status = 'clear'
@@ -602,7 +638,9 @@ const CURRENT_PROSPECT = `
   AND NOT EXISTS (SELECT 1 FROM crm_duplicate_review c
     WHERE c.match_type = 'domain' AND c.match_key = p.company_domain_norm
       AND c.status IN ('open','confirmed_duplicate','merged_manually'))
-  AND NOT EXISTS (SELECT 1 FROM outreach_ledger h WHERE h.prospect_id = p.prospect_id AND h.state = 'reconciled_sent')`;
+  AND NOT EXISTS (SELECT 1 FROM outreach_ledger h WHERE h.prospect_id = p.prospect_id
+    AND (h.state = 'reconciled_sent' OR h.error_detail LIKE 'permanent_rejection:recipient:%'
+      OR h.error_detail LIKE 'permanent_rejection:acceptance:%'))`;
 
 export async function reserveSend(db, { prospectId, workflowId, idempotencyKey, now }) {
   const at = new Date(now ?? Date.now()).toISOString();
@@ -610,7 +648,8 @@ export async function reserveSend(db, { prospectId, workflowId, idempotencyKey, 
   if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 8) return { reserved: false, reasons: [REASON_CODES.IDEMPOTENCY_REPLAY] };
   const replay = () => db.prepare(`SELECT 1 FROM outreach_ledger WHERE idempotency_key = ?1`).bind(idempotencyKey).first();
   if (await replay()) return { reserved: false, reasons: [REASON_CODES.IDEMPOTENCY_REPLAY] };
-  const ready = await readinessCheck(db, { prospectId, workflowId, now: at });
+  const crmEvidence = await verifiedCrmSnapshot(db, at);
+  const ready = await readinessCheck(db, { prospectId, workflowId, now: at, crmEvidence });
   if (!ready.eligible) return { reserved: false, reasons: ready.blocking_reasons };
   const outreachId = newId('out');
   const expiresAt = new Date(Date.parse(at) + CAMPAIGN.reservationTtlMinutes * 60000).toISOString();
@@ -623,9 +662,10 @@ export async function reserveSend(db, { prospectId, workflowId, idempotencyKey, 
      WHERE p.prospect_id = ?6 AND (g.last_send_at IS NULL OR g.last_send_at <= ?7)
        AND NOT EXISTS (SELECT 1 FROM outreach_ledger WHERE state NOT IN ('reconciled_sent','reconciled_not_sent'))
        AND ${CURRENT_PROSPECT}
+       ${verifiedCrmAtWrite('?8', '?9')}
     ON CONFLICT(idempotency_key) DO NOTHING
     RETURNING outreach_id`
-  ).bind(at, outreachId, idempotencyKey, workflowId, expiresAt, prospectId, cutoff).first();
+  ).bind(at, outreachId, idempotencyKey, workflowId, expiresAt, prospectId, cutoff, crmEvidence.snapshot, crmEvidence.hash).first();
   if (result) return { reserved: true, outreach_id: outreachId, reservation_expires_at: expiresAt };
   if (await replay()) return { reserved: false, reasons: [REASON_CODES.IDEMPOTENCY_REPLAY] };
   const current = await readinessCheck(db, { prospectId, workflowId, now: at });
@@ -648,10 +688,12 @@ export async function recordSendOutcome(db, { outreachId, state, providerRef, er
   if (!priorStates || workflowId !== EMAIL_DESK_WORKFLOW) return { ok: false, error: 'invalid_transition' };
   if (state.startsWith('reconciled_') && !providerRef?.trim()) return { ok: false, error: 'reconciliation_evidence_required' };
   const at = new Date(now ?? Date.now()).toISOString();
+  let crmEvidence;
   if (state === 'sending') {
     const row = await db.prepare(`SELECT prospect_id FROM outreach_ledger WHERE outreach_id = ?1`).bind(outreachId).first();
     if (!row) return { ok: false, error: 'outreach_not_found' };
-    const ready = await readinessCheck(db, { prospectId: row.prospect_id, workflowId, now: at, reservationId: outreachId });
+    crmEvidence = await verifiedCrmSnapshot(db, at);
+    const ready = await readinessCheck(db, { prospectId: row.prospect_id, workflowId, now: at, reservationId: outreachId, crmEvidence });
     if (!ready.eligible) return { ok: false, error: 'pre_send_check_failed', blocking_reasons: ready.blocking_reasons };
   }
   const result = await db.prepare(`
@@ -665,12 +707,14 @@ export async function recordSendOutcome(db, { outreachId, state, providerRef, er
         AND (?2 <> 'sending' OR (reservation_expires_at > ?1 AND
             EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id = 1 AND last_outreach_id = ?5) AND
             EXISTS (SELECT 1 FROM prospect_queue p WHERE p.prospect_id = outreach_ledger.prospect_id
-                    AND ${CURRENT_PROSPECT})))
+                    AND ${CURRENT_PROSPECT}
+                    ${verifiedCrmAtWrite('?9', '?10')})))
       RETURNING outreach_id, CASE WHEN ?8 AND state = 'sending' THEN
         (SELECT json_object('to', business_email_norm, 'subject', email_draft_subject, 'text', email_draft_body)
            FROM prospect_queue WHERE prospect_queue.prospect_id = outreach_ledger.prospect_id)
       END AS message`
-  ).bind(at, state, providerRef ?? null, errorDetail ?? null, outreachId, workflowId, JSON.stringify(priorStates), includeMessage ? 1 : 0).first();
+  ).bind(at, state, providerRef ?? null, errorDetail ?? null, outreachId, workflowId,
+    JSON.stringify(priorStates), includeMessage ? 1 : 0, crmEvidence?.snapshot ?? null, crmEvidence?.hash ?? null).first();
   if (!result) return { ok: false, error: 'invalid_transition_or_reservation' };
   const outcome = { ok: true, outreach_id: outreachId, state };
   if (includeMessage && result.message) outcome.message = JSON.parse(result.message);

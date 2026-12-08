@@ -9,6 +9,7 @@
  * Requires Node >= 22.5 (built-in node:sqlite).
  */
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { ShimD1, BrokenD1 } from './d1-shim.mjs';
@@ -63,6 +64,8 @@ function freshDb({ withLegacy = true } = {}) {
   if (withLegacy) db.exec(LEGACY_SCHEMA);
   db.exec(MIGRATION);
   db.exec(`INSERT INTO d1_migrations (name) VALUES ('0005_outreach_governance.sql')`);
+  db.prepare(`INSERT INTO crm_evidence_checkpoint VALUES (1, '2026-12-10T05:00:00.000Z', ?1, 'synthetic-fixture')`)
+    .bind(createHash('sha256').update('[]').digest('hex')).run();
   return db;
 }
 
@@ -90,6 +93,8 @@ const BASE = {
   previous_outreach_status: 'none',
   lawful_outreach_basis: 'B2B legitimate interest; published business channel; opt-out offered.',
   lawful_outreach_assessed_at: '2026-12-07T10:05:00.000Z',
+  consent_evidence_ref: 'synthetic-consent-record',
+  consent_verified_at: '2026-12-07T10:05:00.000Z',
   qualification_status: 'ELIGIBLE',
   priority: 10,
   email_draft_subject: 'Intro call — Muffin Data x Example AI Labs',
@@ -635,7 +640,8 @@ await test('T40', 'Read-only endpoints leave business data untouched', 'business
       },
       body: JSON.stringify({ prospect_id: 'prs_test001' }),
     }),
-    env
+    env,
+    () => IN_WINDOW
   );
   assert(r1.status === 200, `readiness-check expected 200, got ${r1.status}`);
 
@@ -726,6 +732,7 @@ const api = (env, path, { token = TOKEN, body, now = IN_WINDOW, identity } = {})
 await test('T42', 'Server clock controls writes', 'caller time cannot reopen campaign', async () => {
   const db = freshDb();
   seedProspect(db);
+  db.exec("UPDATE crm_evidence_checkpoint SET verified_at = '2026-12-25T17:30:00.000Z'");
   const response = await api(apiEnv(db), 'outreach/reserve', {
     now: '2026-12-25T18:30:00.000Z',
     body: { prospect_id: 'prs_test001', idempotency_key: 'clock-server-01', now: IN_WINDOW },

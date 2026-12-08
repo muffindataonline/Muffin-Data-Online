@@ -51,6 +51,7 @@ import {
   COMMERCIAL_DESK_WORKFLOW,
   EXEC_REPORT_WORKFLOW,
 } from './outreach-governance.js';
+import { validSmtpMessage } from './smtp.js';
 
 const RATE_LIMIT_PER_MINUTE = 30;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -196,35 +197,40 @@ function resolveWorkflow(request, env) {
 }
 
 async function dispatch(db, env, outreachId, clock) {
-  if (env.OUTREACH_SENDING_ENABLED !== 'true' || !env.OUTREACH_TRANSPORT?.fetch) {
+  if (env.APP_ENV !== 'production' || env.OUTREACH_SENDING_ENABLED !== 'true' ||
+      !env.OUTREACH_TRANSPORT_KEY || !env.OUTREACH_TRANSPORT?.fetch) {
     return json({ ok: false, error: 'sending_unavailable' }, 503);
   }
   const claim = await recordSendOutcome(db, { outreachId, state: 'sending', now: clock(), includeMessage: true });
   if (!claim.ok) return json(claim, 409);
-  if (!claim.message || normalizeEmail(claim.message.to) !== claim.message.to ||
-      /[\r\n]/.test(claim.message.subject)) {
+  const message = { ...claim.message, outreach_id: outreachId };
+  if (!validSmtpMessage(message) || normalizeEmail(message.to) !== message.to) {
     await recordSendOutcome(db, { outreachId, state: 'failed', errorDetail: 'invalid_stored_message', now: clock() });
     return json({ ok: false, error: 'invalid_stored_message' }, 409);
   }
 
   let state = 'ambiguous';
-  let providerRef;
+  let providerRef = outreachId;
   let errorDetail;
   try {
     const response = await env.OUTREACH_TRANSPORT.fetch(new Request('https://outreach-transport.internal/send', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...claim.message, outreach_id: outreachId }),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + env.OUTREACH_TRANSPORT_KEY },
+      body: JSON.stringify(message),
       redirect: 'manual',
     }));
     if (response.ok) {
       const result = await response.json();
-      if (result.status === 'accepted' && isSafeId(result.reference, 200)) {
+      if (result.status === 'accepted' && result.reference === outreachId) {
         state = 'accepted';
-        providerRef = result.reference;
-      } else if (result.status === 'temporary_rejection' || result.status === 'permanent_rejection') {
+      } else if (result.reference === outreachId &&
+                 (result.status === 'temporary_rejection' || result.status === 'permanent_rejection')) {
         state = 'failed';
         errorDetail = result.status;
+        if ((result.stage === 'recipient' || result.stage === 'acceptance') &&
+            Number.isInteger(result.smtp_code) && result.smtp_code >= 400 && result.smtp_code <= 599) {
+          errorDetail += ':' + result.stage + ':' + result.smtp_code;
+        }
       }
     }
   } catch {
@@ -312,7 +318,9 @@ export async function handleInternalRequest(request, env, clock = () => new Date
           const reservation = await reserveSend(db, { prospectId: body.prospect_id, workflowId, idempotencyKey: body.idempotency_key, now: clock() });
           return { eligible: reservation.reserved, ...reservation };
         });
-        if (res.blocking_reasons?.includes(REASON_CODES.DATA_SOURCE_UNAVAILABLE)) return json(res, 503);
+        if ((res.blocking_reasons ?? res.reasons)?.includes(REASON_CODES.DATA_SOURCE_UNAVAILABLE)) {
+          return json(blockedResult([REASON_CODES.DATA_SOURCE_UNAVAILABLE]), 503);
+        }
         await appendAudit(db, {
           actor: workflowId,
           action: 'reservation.attempt',

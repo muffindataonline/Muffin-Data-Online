@@ -12,6 +12,7 @@ function makeEnv(vars = {}) {
   const inserts = [];
   return {
     inserts,
+    APP_ENV: "production",
     MAIL_FROM: "Muffin Data <noreply@muffindata.online>",
     MAIL_TO: "hello@muffindata.online",
     RESEND_API_KEY: "re_test_key",
@@ -38,17 +39,31 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("environment detection", () => {
-  it("explicit APP_ENV wins, dev./staging. hosts fall back, production is the default", () => {
-    expect(appEnv({ APP_ENV: "development" }, "x.workers.dev")).toBe("development");
-    expect(appEnv({ APP_ENV: "staging" }, "localhost")).toBe("staging");
-    expect(appEnv({}, "dev.muffindata.online")).toBe("development");
-    expect(appEnv({}, "staging.muffindata.online")).toBe("staging");
-    expect(appEnv({}, "www.muffindata.online")).toBe("production");
-    expect(appEnv({}, "localhost")).toBe("production");
+  it("requires the configured environment to match the host, with a local development default", () => {
+    expect(appEnv({ APP_ENV: "development" }, "x.workers.dev")).toBeNull();
+    expect(appEnv({ APP_ENV: "staging" }, "localhost")).toBeNull();
+    expect(appEnv({}, "dev.muffindata.online")).toBeNull();
+    expect(appEnv({}, "staging.muffindata.online")).toBeNull();
+    expect(appEnv({ APP_ENV: "production" }, "www.muffindata.online")).toBe("production");
+    expect(appEnv({}, "localhost")).toBe("development");
+  });
+
+  it("rejects invalid, mismatched and unknown hosts before storage or email", async () => {
+    for (const [host, APP_ENV] of [
+      ["x.workers.dev", "production"], ["www.muffindata.online", "invalid"],
+      ["www.muffindata.online", undefined], ["staging.muffindata.online", "production"],
+      ["www.muffindata.online", "staging"],
+    ]) {
+      const env = makeEnv({ APP_ENV });
+      const response = await worker.fetch(post(`https://${host}/api/submissions/contact`, contact), env);
+      expect(response.status).toBe(421);
+      expect(env.inserts).toHaveLength(0);
+    }
+    expect(mail).not.toHaveBeenCalled();
   });
 });
 
-describe("production (wrangler.jsonc sets no APP_ENV)", () => {
+describe("production", () => {
   it("http / apex / trailing slash 301 to https://www.muffindata.online in one hop", async () => {
     for (const u of ["http://muffindata.online/about", "https://muffindata.online/about", "http://www.muffindata.online/about/"]) {
       const r = await worker.fetch(new Request(u), makeEnv());
@@ -109,6 +124,17 @@ for (const [name, host] of [["development", "dev.muffindata.online"], ["staging"
       const env = makeEnv({ ...vars, ALLOWED_ORIGINS: `https://${host}` });
       const r = await worker.fetch(post(`https://${host}/api/submissions/contact`, contact, "https://evil.example"), env);
       expect(r.status).toBe(403);
+    });
+    it("blocks sensitive endpoints when flags and credentials are accidentally present", async () => {
+      const transport = vi.fn();
+      const env = makeEnv({ ...vars, OUTREACH_GOVERNANCE_ENABLED: "true", OUTREACH_SENDING_ENABLED: "true",
+        OUTREACH_TRANSPORT: { fetch: transport }, RESEND_DELIVERY_TRACKING_ENABLED: "true",
+        INTERNAL_TOKEN_EMAIL_DESK: "synthetic-role", RESEND_WEBHOOK_SECRET: "synthetic-signer" });
+      for (const path of ["/internal/workflow/outreach/dispatch", "/internal/outreach/outcome", "/api/webhooks/resend"]) {
+        expect((await worker.fetch(post(`https://${host}${path}`, {}), env)).status).toBe(404);
+      }
+      expect(transport).not.toHaveBeenCalled();
+      expect(mail).not.toHaveBeenCalled();
     });
   });
 }

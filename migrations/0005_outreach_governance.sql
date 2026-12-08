@@ -131,6 +131,8 @@ CREATE TABLE IF NOT EXISTS prospect_queue (
                                   ('unknown','none','contacted_no_reply','contacted_replied','active_conversation','deferred','bounced')),
   lawful_outreach_basis       TEXT,
   lawful_outreach_assessed_at TEXT,
+  consent_evidence_ref        TEXT,
+  consent_verified_at         TEXT,
   qualification_status        TEXT NOT NULL DEFAULT 'DISCOVERED' CHECK (qualification_status IN (
                                 'DISCOVERED','RESEARCHED','VERIFIED','SCREENED','DRAFT_READY','ELIGIBLE',
                                 'BLOCKED','SUPPRESSED','DUPLICATE','CONTACTED','REPLIED','DEFERRED','FAILED','MANUAL_REVIEW'
@@ -285,6 +287,15 @@ CREATE TABLE IF NOT EXISTS crm_duplicate_review (
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_crm_dup_pair
   ON crm_duplicate_review(match_type, match_key, left_object_id, right_object_id);
+
+-- A trusted CRM sync or operator records an affirmative snapshot attestation.
+-- An empty table deliberately authorizes nothing.
+CREATE TABLE IF NOT EXISTS crm_evidence_checkpoint (
+  checkpoint_id INTEGER PRIMARY KEY CHECK (checkpoint_id = 1),
+  verified_at TEXT NOT NULL,
+  snapshot_sha256 TEXT NOT NULL CHECK (length(snapshot_sha256) = 64),
+  source_ref TEXT NOT NULL CHECK (length(trim(source_ref)) > 0)
+);
 
 -- ---------------------------------------------------------------------
 -- 5. Immutable audit log + internal rate limiting

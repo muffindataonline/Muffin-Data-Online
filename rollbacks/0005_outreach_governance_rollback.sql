@@ -29,6 +29,7 @@ DROP TRIGGER IF EXISTS trg_suppression_no_silent_release;
 DROP TABLE IF EXISTS internal_rate_limit;
 DROP TABLE IF EXISTS outreach_audit_log;
 DROP TABLE IF EXISTS crm_duplicate_review;
+DROP TABLE IF EXISTS crm_evidence_checkpoint;
 DROP TABLE IF EXISTS outreach_send_gate;
 DROP TABLE IF EXISTS outreach_ledger;
 DROP TABLE IF EXISTS prospect_queue;

@@ -32,6 +32,10 @@ jobs:
         run: npm run test:outreach
       - name: Local Workers and D1 tests
         run: npm run test:workers
+      - name: Bundle private SMTP adapter locally
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --outdir .wrangler/transport-check
       - name: Build (SSR + prerender)
         run: npm run build
       - name: Website and environment tests on the built site

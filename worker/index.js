@@ -14,11 +14,12 @@
  *  front end, HTML-escaped emails, parameterised SQL.
  */
 import { FORMS } from "../shared/schemas";
-import { canonicalRedirect } from "../shared/canonical";
+import { canonicalRedirect, SITE_HOSTS } from "../shared/canonical";
 import { sendMail, layout, table, textTable, esc } from "./email";
 
 import { handleInternalRequest } from "./internal-routes.js";
 import { receiveResendEvent } from "./resend-events.js";
+import { handleWorkflowGateway } from "./workflow-gateway.js";
 
 const MAX_BODY = 48 * 1024;
 const RATE_LIMIT_PER_HOUR = 6;
@@ -185,7 +186,10 @@ const site = {
     if (url.pathname.startsWith("/internal/")) {
       if (env.OUTREACH_GOVERNANCE_ENABLED !== "true") return json({ ok: false, error: "not_found" }, 404);
       if (url.protocol !== "https:") return json({ ok: false, error: "https_required" }, 400);
-      return handleInternalRequest(req, env);
+      if (url.hostname !== "www.muffindata.online") return json({ ok: false, error: "not_found" }, 404);
+      if (url.pathname.startsWith("/internal/workflow/")) return handleWorkflowGateway(req, env);
+      if (url.pathname === "/internal/outreach/outcome") return handleInternalRequest(req, env);
+      return json({ ok: false, error: "not_found" }, 404);
     }
 
     // One-hop 301 to the canonical URL: https + www + no trailing slash, and
@@ -224,15 +228,17 @@ const site = {
 
 /* ───────────── Environments (docs/DEPLOYMENT.md) ─────────────
  * The same build runs on three Workers: muffin-data-dev, muffin-data-staging and muffin-data
- * (production). APP_ENV is set in wrangler.dev.jsonc / wrangler.staging.jsonc; production's
- * wrangler.jsonc sets none, so production takes exactly the path above, untouched.
+ * (production). The configured environment must agree with the exact route host.
  * Dev/staging: never indexed, never send email, keep their own host (no redirect to production). */
 export function appEnv(env, hostname) {
-  const v = String(env?.APP_ENV || "").toLowerCase();
-  if (v === "development" || v === "staging" || v === "production") return v;
-  if (hostname.startsWith("dev.")) return "development";
-  if (hostname.startsWith("staging.")) return "staging";
-  return "production";
+  const configured = env?.APP_ENV;
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") {
+    return configured === undefined || configured === "development" ? "development" : null;
+  }
+  if (SITE_HOSTS.has(hostname) && configured === "production") return "production";
+  if (hostname === "dev.muffindata.online" && configured === "development") return "development";
+  if (hostname === "staging.muffindata.online" && configured === "staging") return "staging";
+  return null;
 }
 
 const NON_PROD_ROBOTS = "User-agent: *\nDisallow: /\n";
@@ -241,6 +247,7 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const name = appEnv(env, url.hostname);
+    if (!name) return json({ ok: false, error: "unknown_environment" }, 421);
     if (name === "production") return site.fetch(req, env);
 
     // https only, on the test site's own host.
@@ -253,7 +260,13 @@ export default {
       res = new Response(NON_PROD_ROBOTS, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
     } else {
       // Same bindings (its own D1 database), but no email key: test submissions are stored, never emailed.
-      const testEnv = Object.assign(Object.create(env), { RESEND_API_KEY: undefined });
+      const testEnv = Object.assign(Object.create(env), {
+        RESEND_API_KEY: undefined,
+        OUTREACH_GOVERNANCE_ENABLED: "false",
+        OUTREACH_SENDING_ENABLED: "false",
+        OUTREACH_TRANSPORT: undefined,
+        RESEND_DELIVERY_TRACKING_ENABLED: "false",
+      });
       res = await site.fetch(req, testEnv);
     }
     const out = new Response(res.body, res);

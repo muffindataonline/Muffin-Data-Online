@@ -66,20 +66,19 @@ describe("isolated development and staging forms", () => {
 });
 
 describe("governance Worker wiring", () => {
-  it("authenticates on HTTPS apex and www without redirecting bearer requests", async () => {
+  it("rejects raw workflow bearer requests and gates the canonical gateway", async () => {
     db.exec(migrate(governance));
-    const env = { DB: db, OUTREACH_GOVERNANCE_ENABLED: "true", INTERNAL_TOKEN_EXEC_REPORT: "synthetic-read-token" };
+    const env = { DB: db, APP_ENV: "production", OUTREACH_GOVERNANCE_ENABLED: "true", INTERNAL_TOKEN_EXEC_REPORT: "synthetic-read-token" };
     for (const host of ["muffindata.online", "www.muffindata.online"]) {
       const req = new Request("https://" + host + "/internal/outreach/status", {
         headers: { authorization: "Bearer synthetic-read-token" },
       });
       const response = await worker.fetch(req, env);
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(404);
       expect(response.headers.get("location")).toBeNull();
-      expect(await response.json()).toMatchObject({ ok: true });
     }
-    expect((await worker.fetch(request("/internal/outreach/status", "www.muffindata.online"), env)).status).toBe(401);
-    expect((await worker.fetch(request("/internal/outreach/status", "www.muffindata.online"), { DB: db })).status).toBe(404);
+    expect((await worker.fetch(request("/internal/workflow/outreach/status", "www.muffindata.online"), env)).status).toBe(401);
+    expect((await worker.fetch(request("/internal/workflow/outreach/status", "www.muffindata.online"), { DB: db, APP_ENV: "production" })).status).toBe(404);
     expect(network).not.toHaveBeenCalled();
   });
 
