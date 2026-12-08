@@ -6,7 +6,7 @@ import { unstable_readConfig } from "wrangler";
 const ENVS = {
   development: { config: "wrangler.dev.jsonc", worker: "muffin-data-dev", hosts: ["dev.muffindata.online"], appEnv: "development" },
   staging: { config: "wrangler.staging.jsonc", worker: "muffin-data-staging", hosts: ["staging.muffindata.online"], appEnv: "staging" },
-  production: { config: "wrangler.jsonc", worker: "muffin-data", hosts: ["muffindata.online", "www.muffindata.online"], appEnv: undefined },
+  production: { config: "wrangler.jsonc", worker: "muffin-data", hosts: ["muffindata.online", "www.muffindata.online"], appEnv: "production" },
 };
 const PROD_HOSTS = ENVS.production.hosts;
 
@@ -35,8 +35,17 @@ for (const [name, e] of Object.entries(ENVS)) {
   if (JSON.stringify(c.compatibility_flags || []) !== JSON.stringify(prod?.compatibility_flags || [])) errors.push(`${where}: compatibility_flags differ from production`);
   if (!c.observability || c.observability.enabled !== true) errors.push(`${where}: observability must stay enabled`);
   const vars = c.vars || {};
-  if (vars.APP_ENV !== e.appEnv) errors.push(`${where}: vars.APP_ENV is "${vars.APP_ENV}", expected ${e.appEnv === undefined ? "no APP_ENV (production default)" : `"${e.appEnv}"`}`);
-  if (vars.RESEND_API_KEY) errors.push(`${where}: RESEND_API_KEY must never be a plain var`);
+  if (vars.APP_ENV !== e.appEnv) errors.push(`${where}: expected APP_ENV ${e.appEnv}`);
+  for (const toggle of ["OUTREACH_GOVERNANCE_ENABLED", "OUTREACH_SENDING_ENABLED", "RESEND_DELIVERY_TRACKING_ENABLED"]) {
+    if (vars[toggle] !== "false") errors.push(`${where}: ${toggle} must default to false`);
+  }
+  for (const key of ["RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_SMTP_APP_PASSWORD",
+    "INTERNAL_TOKEN_EMAIL_DESK", "INTERNAL_TOKEN_COMMERCIAL_DESK", "INTERNAL_TOKEN_EXEC_REPORT", "INTERNAL_TOKEN_OUTREACH_OPERATOR"]) {
+    if (Object.hasOwn(vars, key)) errors.push(`${where}: ${key} must be a Worker secret`);
+  }
+  const origins = String(vars.ALLOWED_ORIGINS || "").split(",").map((origin) => origin.trim()).sort();
+  const expectedOrigins = e.hosts.map((host) => "https://" + host).sort();
+  if (JSON.stringify(origins) !== JSON.stringify(expectedOrigins)) errors.push(`${where}: origin allowlist must match its HTTPS routes`);
 
   const hosts = (c.routes || []).map(hostOf);
   if (JSON.stringify([...hosts].sort()) !== JSON.stringify([...e.hosts].sort())) errors.push(`${where}: routes are [${hosts.join(", ")}], expected [${e.hosts.join(", ")}]`);
@@ -52,8 +61,20 @@ for (const [name, e] of Object.entries(ENVS)) {
       if (prodDbIds.has(d.database_id)) errors.push(`${where}: D1 binding ${d.binding} uses the PRODUCTION database`);
       if (d.remote) errors.push(`${where}: D1 binding ${d.binding} must not set "remote"`);
     }
-    for (const k of ["kv_namespaces", "r2_buckets", "send_email"]) if ((c[k] || []).length) errors.push(`${where}: unexpected ${k} binding`);
+    for (const k of ["kv_namespaces", "r2_buckets", "send_email", "services"]) if ((c[k] || []).length) errors.push(`${where}: unexpected ${k} binding`);
   }
+}
+
+const adapter = read("wrangler.outreach-transport.jsonc");
+const mailBindings = prod?.services ?? [];
+if (mailBindings.length !== 1 || mailBindings[0]?.binding !== "OUTREACH_TRANSPORT" ||
+    mailBindings[0]?.service !== adapter?.name) errors.push("only production may bind the configured outreach adapter");
+if (adapter && (!/worker[\\/]outreach-transport\.js$/.test(adapter.main || "") ||
+    adapter.compatibility_date !== prod?.compatibility_date ||
+    adapter.workers_dev !== false || adapter.preview_urls !== false || adapter.routes?.length ||
+    adapter.vars?.OUTREACH_ADAPTER_ENABLED !== "false" || adapter.observability?.enabled !== false ||
+    ["OUTREACH_TRANSPORT_KEY", "HOSTINGER_SMTP_APP_PASSWORD"].some((key) => Object.hasOwn(adapter.vars ?? {}, key)))) {
+  errors.push("outreach adapter must be private, silent, disabled and use encrypted credential bindings");
 }
 
 // Production must never be wired to a test database (e.g. added by `wrangler d1 create` without -c).
