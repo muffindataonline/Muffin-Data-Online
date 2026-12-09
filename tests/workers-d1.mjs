@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { canonicalSchema, compareSchema, schemaQuery } from "../scripts/compare-d1-schema-0005-0006.mjs";
 import { createRequire } from "node:module";
 import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -681,8 +682,33 @@ test("an isolated synthetic backup preserves the 0006 baseline and its append-on
   const schemaThrough0006 = () => restore.prepare(`SELECT type,name,sql FROM sqlite_schema
     WHERE tbl_name IN ('transactional_email_receipts','transactional_email_events','outreach_audit_log')
     ORDER BY type,name`).all().then(({ results }) => results);
-  const ddlBefore = await schemaThrough0006();
   const historyThrough0006 = await migrationHistory();
+  const providerIndex = "idx_transactional_email_events_provider";
+  const expectedSchema = canonicalSchema();
+  const actualSchema = () => restore.prepare(schemaQuery).all().then(({ results }) => results);
+  const indexDefinition = expectedSchema.find(({ name }) => name === providerIndex);
+  assert.ok(indexDefinition);
+  const allCountsThrough0006 = () => Promise.all(
+    expectedSchema.filter(({ type }) => type === "table").map(({ name }) =>
+      restore.prepare(`SELECT count(*) AS total FROM "${name}"`).first("total")));
+  const originalCounts = await allCountsThrough0006();
+  const repair = await readSql("repairs/0006_transactional_email_events_provider_index.sql");
+  // Model production's reported drift in the isolated synthetic database only.
+  await restore.prepare("DROP INDEX idx_transactional_email_events_provider").run();
+  assert.deepEqual(compareSchema(expectedSchema, await actualSchema()), {
+    missing: [indexDefinition], extra: [], different: [],
+  });
+  await applySql(repair, restore);
+  const repairedSchema = await actualSchema();
+  assert.deepEqual(compareSchema(expectedSchema, repairedSchema), { missing: [], extra: [], different: [] });
+  const { results: keys } = await restore.prepare(`SELECT name FROM pragma_index_xinfo(?1)
+    WHERE key = 1 ORDER BY seqno`).bind(providerIndex).all();
+  assert.deepEqual(keys.map(({ name }) => name), ["provider_id", "occurred_at"]);
+  await applySql(repair, restore);
+  assert.deepEqual(await actualSchema(), repairedSchema);
+  assert.deepEqual(await allCountsThrough0006(), originalCounts);
+  assert.deepEqual(await migrationHistory(), historyThrough0006);
+  const ddlBefore = await schemaThrough0006();
   await applyMigration(hostingerMigration, restore);
   await applyMigration(replyMigration, restore);
   await applyMigration(replyGateMigration, restore);
