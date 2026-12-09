@@ -19,7 +19,7 @@ import { sendMail, layout, table, textTable, esc } from "./email";
 
 import { handleInternalRequest } from "./internal-routes.js";
 import { receiveResendEvent } from "./resend-events.js";
-import { handleWorkflowGateway } from "./workflow-gateway.js";
+import { handleStagingEmailDeskStatus, handleWorkflowGateway, STAGING_EMAIL_DESK_STATUS_PATH } from "./workflow-gateway.js";
 import { receiveHostingerEvent } from "./hostinger-intake.js";
 
 const MAX_BODY = 48 * 1024;
@@ -266,6 +266,8 @@ export default {
     let res;
     if (url.pathname === "/robots.txt") {
       res = new Response(NON_PROD_ROBOTS, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    } else if (name === "staging" && url.pathname === STAGING_EMAIL_DESK_STATUS_PATH) {
+      res = await handleStagingEmailDeskStatus(req, env);
     } else {
       // Same bindings (its own D1 database), but no email key: test submissions are stored, never emailed.
       const testEnv = Object.assign(Object.create(env), {

@@ -2,6 +2,7 @@ import { handleInternalRequest } from "./internal-routes.js";
 
 const prefix = "/internal/workflow";
 const canonical = "https://www.muffindata.online";
+export const STAGING_EMAIL_DESK_STATUS_PATH = "/internal/workflow/outreach/status";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const roles = ["EMAIL_DESK", "COMMERCIAL_DESK", "EXEC_REPORT"];
@@ -16,20 +17,16 @@ function decodeBase64Url(value) {
   return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (character) => character.charCodeAt(0));
 }
 
-export async function verifyWorkflowAccess(assertion, env, fetchKeys = fetch, now = Math.floor(Date.now() / 1000)) {
-  const issuer = env.OUTREACH_ACCESS_ISSUER;
-  const audience = env.OUTREACH_ACCESS_AUDIENCE;
+async function verifyAccess(assertion, issuer, audience, principals, fetchKeys = fetch, now = Math.floor(Date.now() / 1000)) {
   if (typeof issuer !== "string" || !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer) ||
       !audience || typeof assertion !== "string" || assertion.length > 8192) return null;
-  const ids = roles.map((role) => env["OUTREACH_ACCESS_" + role]);
-  if (ids.some((id) => !id) || new Set(ids).size !== roles.length) return null;
   try {
     const parts = assertion.split(".");
     if (parts.length !== 3) return null;
     const [headerBytes, claimsBytes, signature] = parts;
     const header = JSON.parse(decoder.decode(decodeBase64Url(headerBytes)));
     const claims = JSON.parse(decoder.decode(decodeBase64Url(claimsBytes)));
-    const role = roles[ids.indexOf(claims.common_name)];
+    const role = principals.find(([, id]) => id === claims.common_name)?.[0];
     if (!role || header.alg !== "RS256" || !/^[A-Za-z0-9_-]{1,128}$/.test(header.kid ?? "") ||
         claims.iss !== issuer || !Array.isArray(claims.aud) || !claims.aud.includes(audience) ||
         !Number.isInteger(claims.exp) || claims.exp <= now ||
@@ -48,6 +45,29 @@ export async function verifyWorkflowAccess(assertion, env, fetchKeys = fetch, no
   } catch {
     return null;
   }
+}
+
+export async function verifyWorkflowAccess(assertion, env, fetchKeys, now) {
+  const ids = roles.map((role) => env["OUTREACH_ACCESS_" + role]);
+  if (ids.some((id) => !id) || new Set(ids).size !== roles.length) return null;
+  return verifyAccess(assertion, env.OUTREACH_ACCESS_ISSUER, env.OUTREACH_ACCESS_AUDIENCE,
+    roles.map((role, index) => [role, ids[index]]), fetchKeys, now);
+}
+
+export async function handleStagingEmailDeskStatus(request, env) {
+  const headers = { "Cache-Control": "no-store" };
+  if (new URL(request.url).origin !== "https://staging.muffindata.online") {
+    return new Response(null, { status: 404, headers });
+  }
+  if (request.method !== "GET") {
+    return new Response(null, { status: 405, headers: { ...headers, Allow: "GET" } });
+  }
+  const clientId = env.OUTREACH_STAGING_ACCESS_EMAIL_DESK;
+  if (!clientId) return new Response(null, { status: 401, headers });
+  const role = await verifyAccess(request.headers.get("cf-access-jwt-assertion"),
+    env.OUTREACH_STAGING_ACCESS_ISSUER, env.OUTREACH_STAGING_ACCESS_AUDIENCE, [["EMAIL_DESK", clientId]]);
+  if (!role) return new Response(null, { status: 401, headers });
+  return Response.json({ ok: true, environment: "staging", sending_enabled: false }, { headers });
 }
 
 export async function handleWorkflowGateway(request, env) {
