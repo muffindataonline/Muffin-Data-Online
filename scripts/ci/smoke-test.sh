@@ -57,9 +57,12 @@ else
   grep -qi "^x-muffindata-env: $ENV_NAME" <<<"$HEADERS" || fail "wrong environment header"
   grep -qi '^location: https://www.muffindata.online' <<<"$HEADERS" && fail "redirects to production"
   # Safe here: stored in this environment's own database, never emailed.
+  smoke_id="${GITHUB_RUN_ID:-$(date +%s)}-${GITHUB_RUN_ATTEMPT:-$RANDOM}"
+  [[ "$smoke_id" =~ ^[0-9]+-[0-9]+$ ]] || fail "invalid synthetic smoke run identity"
+  smoke_payload="$(jq -cn --arg email "ci-smoke-$smoke_id@example.com" \
+    '{fullName:"CI smoke test",email:$email,topic:"Data partnership",message:"Automated pipeline smoke test. Please ignore.",consent:true}')"
   out="$(curl -sS --max-time 20 "${H[@]}" -H "Origin: $BASE" -H "Content-Type: application/json" \
-    -d '{"fullName":"CI smoke test","email":"ci-smoke-test@example.com","topic":"Data partnership","message":"Automated pipeline smoke test. Please ignore.","consent":true}' \
-    "$BASE/api/submissions/contact")"
+    -d "$smoke_payload" "$BASE/api/submissions/contact")"
   [ "$(jq -r .ok <<<"$out")" = true ] || fail "test submission failed (is the D1 database migrated?): $out"
   [ "$(jq -r .emailed <<<"$out")" = false ] || fail "test environment sent an email: $out"
   echo "✓ noindex, robots, no production redirect, form stored without email"
