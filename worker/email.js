@@ -1,4 +1,5 @@
 /** Transactional email via Resend's HTTP API (https://resend.com/docs/api-reference/emails/send-email). */
+import { recordResendReceipt } from "./resend-events.js";
 
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -8,13 +9,18 @@ export async function sendMail(env, msg) {
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
-      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": msg.idempotencyKey,
+      },
       body: JSON.stringify({ from: env.MAIL_FROM, to: Array.isArray(msg.to) ? msg.to : [msg.to], subject: msg.subject, html: msg.html, text: msg.text, reply_to: msg.replyTo }),
     });
-    if (!res.ok) console.error("Resend error", res.status, await res.text());
+    if (!res.ok) console.error("Resend error", res.status);
+    if (res.ok) await recordResendReceipt(env, res, msg.submissionId, msg.purpose);
     return res.ok;
-  } catch (e) {
-    console.error("Resend fetch failed", e);
+  } catch {
+    console.error("Resend fetch failed");
     return false;
   }
 }

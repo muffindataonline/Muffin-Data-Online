@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "muffin-data-outreach-transport",
+  "main": "worker/outreach-transport.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "observability": { "enabled": false },
+  "vars": {
+    "OUTREACH_ADAPTER_ENV": "production",
+    "OUTREACH_ADAPTER_ENABLED": "false"
+  },
+  "env": {
+    "development": {
+      "name": "muffin-data-outreach-transport-dev",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [],
+      "observability": { "enabled": false },
+      "vars": {
+        "OUTREACH_ADAPTER_ENV": "development",
+        "OUTREACH_ADAPTER_ENABLED": "false"
+      }
+    },
+    "staging": {
+      "name": "muffin-data-outreach-transport-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [],
+      "observability": { "enabled": false },
+      "vars": {
+        "OUTREACH_ADAPTER_ENV": "staging",
+        "OUTREACH_ADAPTER_ENABLED": "false"
+      }
+    }
+  }
+}

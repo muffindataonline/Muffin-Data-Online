@@ -28,10 +28,21 @@ jobs:
       - run: npm ci
       - name: Environment isolation check
         run: npm run check:envs
-      - name: Unit + environment tests
-        run: npm test
+      - name: Offline outreach governance tests
+        run: npm run test:outreach
+      - name: Local Workers and D1 tests
+        run: npm run test:workers
+      - name: Bundle private Hostinger REST adapter locally
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --env="" --outdir .wrangler/transport-check/production
+          npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --env development --outdir .wrangler/transport-check/development
+          npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --env staging --outdir .wrangler/transport-check/staging
       - name: Build (SSR + prerender)
         run: npm run build
+      - name: Website and environment tests on the built site
+        run: npm test
       - name: Release checks on the built site (SEO, canonicals, redirects)
         run: npm run test:release
 

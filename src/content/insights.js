@@ -7,10 +7,10 @@ export const ARTICLES = [
     slug: "how-to-sell-your-company-data",
     title: "How to sell your company's data: a practical guide for business owners",
     metaTitle: "How to Sell Your Company's Data: A Step-by-Step Guide | Muffin Data",
-    description: "How to sell company data: map what you hold, confirm ownership, remove restrictions, choose a buyer type and agree a written contract. A practical guide.",
+    description: "Learn how to sell company data. Use the dataset checklist and a worked example to confirm rights, prepare a buyer brief and choose a route to market.",
     date: "2026-11-23",
-    updated: "2026-12-04",
-    readMins: 10,
+    updated: "2026-12-09",
+    readMins: 11,
     category: "Selling data",
     sections: [
       { p: ["Most companies don't think of their records as something they could sell. Yet years of operations leave behind structured, specialist information that AI developers and other data buyers increasingly need. Selling business data is possible — but it rewards preparation, and the steps are the same whether you run a ten-person firm or a large enterprise."] },
@@ -19,6 +19,13 @@ export const ARTICLES = [
       { h: "2. Work out who owns it", p: ["Ownership is the question that decides everything else. Data your company generated about its own operations is usually the simplest. Data your clients gave you, content licensed from third parties, and anything containing personal information need closer review.", "Look at customer contracts, supplier agreements, software terms of service and privacy notices. Some equipment vendors and platforms reserve rights over data generated on their systems."] },
       { h: "3. Identify the restrictions", p: ["Personal data, health information, financial records, employee records, confidential client material and regulated or export-controlled information all carry restrictions. Being upfront about them doesn't end a conversation — it lets a buyer assess what is feasible and design around it."] },
       { h: "4. Prepare documentation, not raw data", p: ["You don't need to send data to start. A clear description, a schema or data dictionary, and an explanation of how the data was generated are usually enough for an initial assessment. Never upload raw personal or confidential data to a public form."] },
+      { h: "Dataset readiness checklist for your first buyer enquiry", p: ["Copy this checklist into a one-page dataset brief. Give approximate counts and describe what you can verify. Flag unresolved rights or privacy questions before sharing a sample."], list: [
+        "Describe one dataset and how it was created. Name the business process, source system, date range, approximate record count and available export formats.",
+        "List the main fields, the keys that link related records, and any known gaps or changes in how the data was recorded.",
+        "Name the organization that can grant the rights and record what supports that authority. Flag third-party material, existing licences and any unresolved restrictions.",
+        "Identify fields, attachments and notes that may expose people, customers or confidential operations. Describe what would be excluded and what still needs review.",
+        "State the intended use and whether you can offer a one-time delivery or updates. Note any limits you would put on onward use or sharing.",
+      ] },
       { h: "5. Choose the kind of buyer", p: ["\"Selling data to companies\" can mean several different deals. Decide which one you want before you approach anyone:"], list: [
         "Direct acquirers buy or license the dataset themselves, so you negotiate with the party that pays you.",
         "AI developers license data for training and evaluation; large labs usually work through negotiated deals rather than open applications.",
@@ -36,8 +43,8 @@ export const ARTICLES = [
         "Expecting a fixed price list — most deals are negotiated per dataset",
       ] },
       { h: "Startups and historical data", p: ["Startups often hold a few years of well-structured product, support and usage data, and may be pivoting or winding down a product line. Age is less important than structure, documentation and rights: a small, clean, clearly owned dataset can be easier to assess than a large, messy one. If you are closing, read our guide to selling data when closing a business before anything is deleted."], links: [["Selling data when closing a business", "/insights/selling-data-when-closing-a-business"]] },
-      { h: "A worked example (hypothetical)", p: ["The following is an illustrative scenario, not a real client. A 40-person e-commerce retailer holds six years of order, returns and support-ticket records in its own systems. It maps the systems, confirms that its platform terms let it export and license its own records, and agrees with a buyer that customer names, emails, addresses and payment details will be removed. It shares a field list and record counts — not files — for the initial assessment. Only after a written agreement defines the dataset, permitted uses, price and any exclusivity is a de-identified copy transferred."] },
-      { h: "Where to start", p: ["Write a one-page description of the dataset: what it is, how it was generated, the date range, volume, format, who owns it and any known restrictions. That is enough to ask any buyer — including Muffin Data — whether there may be a fit."], links: [["Sell your data to Muffin Data", "/sell-your-data"], ["What data we buy", "/what-data-we-buy"]] },
+      { h: "Worked example of a buyer-ready dataset brief", p: ["A fictional e-commerce retailer wants to offer its order and returns history for internal analysis. Its first enquiry describes three years of records, roughly 80,000 orders and 6,000 returns, and a possible CSV export. Proposed fields include order month, product category, return reason and resolution. A replacement key would connect order and return records.", "The retailer can explain how it generated the records. It flags one unresolved platform contract and proposes excluding names, addresses, payment details and free-text notes. The buyer can assess fit from the brief while the retailer checks the contract. Any sample or transfer waits for a rights and privacy review and an agreed secure process."] },
+      { h: "Where to start", p: ["Use your one-page brief to ask whether the dataset is a fit. If you are unsure about commercial value, describe the dataset and its restrictions in the evaluation form. If you are ready to discuss a sale, use the seller form."], links: [["Sell your data to Muffin Data", "/sell-your-data"], ["Request a dataset evaluation", "/get-a-data-evaluation"], ["What data we buy", "/what-data-we-buy"]] },
     ],
   },
   {

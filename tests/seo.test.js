@@ -61,7 +61,7 @@ describe("canonical URL policy (https + www, one hop)", () => {
 });
 
 describe("worker applies the policy before serving assets", () => {
-  const env = { ASSETS: { fetch: () => new Response("asset", { status: 200 }) } };
+  const env = { APP_ENV: "production", ASSETS: { fetch: () => new Response("asset", { status: 200 }) } };
   it("301s apex/http with a Location header", async () => {
     const res = await worker.fetch(new Request("http://muffindata.online/industries/healthcare"), env);
     expect(res.status).toBe(301);
