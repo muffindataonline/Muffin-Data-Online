@@ -24,7 +24,9 @@ for (const [name, e] of Object.entries(ENVS)) {
   if (!c) continue;
   const where = `${e.config} (${name})`;
   if (c.name !== e.worker) errors.push(`${where}: Worker name is "${c.name}", expected "${e.worker}"`);
-  if (!/worker[\\/]index\.js$/.test(c.main || "")) errors.push(`${where}: main must be worker/index.js`);
+  const entry = name === "production" ? "production.js" : "index.js";
+  const main = c.main?.replaceAll("\\", "/");
+  if (main !== `worker/${entry}` && !main?.endsWith(`/worker/${entry}`)) errors.push(`${where}: main must be worker/${entry}`);
   const a = c.assets || {};
   const pa = prod?.assets || {};
   if (!/(^|[\\/])dist$/.test(String(a.directory).replace(/[\\/]$/, ""))) errors.push(`${where}: assets.directory must be ./dist`);
@@ -40,7 +42,8 @@ for (const [name, e] of Object.entries(ENVS)) {
     if (vars[toggle] !== "false") errors.push(`${where}: ${toggle} must default to false`);
   }
   for (const key of ["RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN",
-    "HOSTINGER_MAILBOX_RESOURCE_ID", "HOSTINGER_WEBHOOK_SECRET", "HUBSPOT_INBOX_READ_TOKEN",
+    "HOSTINGER_MAILBOX_RESOURCE_ID", "HOSTINGER_WEBHOOK_SECRET", "HUBSPOT_INBOX_READ_TOKEN", "PRIVATE_DISPATCH_KEY",
+    "PRIVATE_DISPATCH_TEST_RECIPIENT",
     "INTERNAL_TOKEN_EMAIL_DESK", "INTERNAL_TOKEN_COMMERCIAL_DESK", "INTERNAL_TOKEN_EXEC_REPORT", "INTERNAL_TOKEN_OUTREACH_OPERATOR"]) {
     if (Object.hasOwn(vars, key)) errors.push(`${where}: ${key} must be a Worker secret`);
   }
@@ -67,6 +70,20 @@ for (const [name, e] of Object.entries(ENVS)) {
     }
     for (const k of ["kv_namespaces", "r2_buckets", "send_email", "services"]) if ((c[k] || []).length) errors.push(`${where}: unexpected ${k} binding`);
   }
+}
+
+const scheduler = read("wrangler.outreach-scheduler.jsonc");
+const [dispatchBinding] = scheduler?.services ?? [];
+if (!scheduler || scheduler.name !== "muffin-data-outreach-scheduler" ||
+    !/worker[\\/]outreach-scheduler\.js$/.test(scheduler.main || "") || scheduler.workers_dev !== false ||
+    scheduler.preview_urls !== false || scheduler.routes?.length || scheduler.assets || scheduler.triggers?.crons?.length ||
+    scheduler.vars?.PRIVATE_DISPATCH_ENABLED !== "false" || Object.keys(scheduler.vars ?? {}).length !== 1 ||
+    prod?.vars?.PRIVATE_DISPATCH_ENABLED !== "false" || prod?.vars?.PRIVATE_DISPATCH_MODE !== "disabled" ||
+    scheduler.services?.length !== 1 ||
+    dispatchBinding?.binding !== "GOVERNANCE_DISPATCH" || dispatchBinding?.service !== "muffin-data" ||
+    dispatchBinding?.entrypoint !== "PrivateDispatch" || dispatchBinding?.environment ||
+    ["d1_databases", "send_email", "kv_namespaces", "r2_buckets"].some((key) => scheduler[key]?.length)) {
+  errors.push("outreach scheduler must stay private and disabled with only the named governance binding and no cron");
 }
 
 const adapterConfig = "wrangler.outreach-transport.jsonc";

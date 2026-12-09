@@ -8,9 +8,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const roles = ["EMAIL_DESK", "COMMERCIAL_DESK", "EXEC_REPORT"];
 const paths = new Set([
-  "/outreach/status", "/outreach/readiness-check", "/outreach/reserve", "/outreach/dispatch",
-  "/suppressions/screen", "/suppressions/import",
-  "/mail/reply/reserve", "/mail/reply/dispatch",
+  "/outreach/status", "/outreach/readiness-check", "/suppressions/screen",
 ]);
 
 function decodeBase64Url(value) {

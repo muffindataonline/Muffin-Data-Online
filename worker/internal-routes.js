@@ -54,6 +54,7 @@ import {
 import { classifyDispatchResult, validCommercialMessage } from './hostinger-mail.js';
 import { checkInboxCrmLink, getSentProof, reconcileInbox, requestTransport } from './hostinger-intake.js';
 import { approveThreadReply, dispatchThreadReply, reconcileThreadReply, reserveThreadReply, retrieveReplyThread } from './hostinger-replies.js';
+import { approveProspectDraft } from './private-dispatch-queue.js';
 
 const RATE_LIMIT_PER_MINUTE = 30;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -160,6 +161,7 @@ const ROUTE_POLICY = {
   '/internal/outreach/reserve': [EMAIL_DESK_WORKFLOW],
   '/internal/outreach/dispatch': [EMAIL_DESK_WORKFLOW],
   '/internal/outreach/outcome': [RECONCILIATION_OPERATOR],
+  '/internal/outreach/draft/approve': [RECONCILIATION_OPERATOR],
   '/internal/mail/inbox': [RECONCILIATION_OPERATOR],
   '/internal/mail/sent-evidence': [RECONCILIATION_OPERATOR],
   '/internal/mail/crm-link': [RECONCILIATION_OPERATOR],
@@ -206,12 +208,12 @@ function resolveWorkflow(request, env) {
   return matched;
 }
 
-async function dispatch(db, env, outreachId, clock) {
+export async function dispatchOutreach(db, env, outreachId, clock, reviewedDraft = null) {
   if (env.APP_ENV !== 'production' || env.OUTREACH_SENDING_ENABLED !== 'true' ||
       !env.OUTREACH_TRANSPORT_KEY || !env.OUTREACH_TRANSPORT?.fetch) {
     return json({ ok: false, error: 'sending_unavailable' }, 503);
   }
-  const claim = await recordSendOutcome(db, { outreachId, state: 'sending', now: clock(), includeMessage: true });
+  const claim = await recordSendOutcome(db, { outreachId, state: 'sending', now: clock(), includeMessage: true, reviewedDraft });
   if (!claim.ok) return json(claim, 409);
   const message = { ...claim.message, outreach_id: outreachId };
   if (!validCommercialMessage(message) || normalizeEmail(message.to) !== message.to) {
@@ -324,7 +326,16 @@ export async function handleInternalRequest(request, env, clock = () => new Date
       case '/internal/outreach/dispatch': {
         const body = await readJson(request);
         if (!isSafeId(body.outreach_id)) return json({ ok: false, error: 'invalid_outreach_id' }, 400);
-        return await dispatch(db, env, body.outreach_id, clock);
+        return await dispatchOutreach(db, env, body.outreach_id, clock);
+      }
+
+      case '/internal/outreach/draft/approve': {
+        if (env.APP_ENV !== 'production') return json({ ok: false, error: 'not_found' }, 404);
+        const result = await approveProspectDraft(db, await readJson(request), clock());
+        if (!result) return json({ ok: false, error: 'draft_not_approved' }, 409);
+        await appendAudit(db, { actor: workflowId, action: 'outreach.draft.approve', subject_type: 'prospect',
+          subject_id: result.prospect_id, outcome: 'allowed' });
+        return json({ ok: true, ...result }, 201);
       }
 
       case '/internal/mail/inbox': {
