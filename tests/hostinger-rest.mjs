@@ -8,6 +8,7 @@ const env = {
   HOSTINGER_MAILBOX_RESOURCE_ID: "synthetic-mailbox",
   OUTREACH_TRANSPORT_KEY: "synthetic-binding-key",
   OUTREACH_ADAPTER_ENABLED: "true",
+  OUTREACH_ADAPTER_ENV: "production",
 };
 const mailbox = { address: "hello@muffindata.online", resourceId: env.HOSTINGER_MAILBOX_RESOURCE_ID };
 const outbound = { outreach_id: "out_synthetic_reference", to: "sender@example.test", subject: "Meeting", text: "Synthetic body" };
@@ -127,4 +128,17 @@ test("Only the private binding can reach the adapter and ambiguous thread header
   assert.equal((await invoke(url, proof, { ...env, OUTREACH_ADAPTER_ENABLED: "false" })).status, 404);
   assert.equal((await invoke(url, "Bearer unauthorized", env)).status, 401);
   assert.equal((await invoke(url, proof, env, { ...outbound, reply: { uid: 17, messageId: "<x>\r\nBcc:" } })).status, 400);
+});
+
+test("Nonproduction and unknown adapter environments never call Hostinger even with copied credentials", async () => {
+  const adapter = createTransport(() => assert.fail("Hostinger access was unexpected"));
+  for (const environment of ["development", "staging", "unknown", undefined]) {
+    for (const path of ["/send", "/inbox", "/sent-evidence"]) {
+      const response = await adapter.fetch(new Request("https://outreach-transport.internal" + path, {
+        method: "POST", headers: { authorization: "Bearer " + env.OUTREACH_TRANSPORT_KEY },
+        body: JSON.stringify(outbound),
+      }), { ...env, OUTREACH_ADAPTER_ENV: environment });
+      assert.equal(response.status, 404);
+    }
+  }
 });

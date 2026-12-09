@@ -105,6 +105,7 @@ before(async () => {
       INTERNAL_TOKEN_EXEC_REPORT: execToken, INTERNAL_TOKEN_OUTREACH_OPERATOR: operatorToken,
       RESEND_DELIVERY_TRACKING_ENABLED: "true", RESEND_WEBHOOK_SECRET: "whsec_" + webhookKey.toString("base64"),
       OUTREACH_ADAPTER_ENABLED: "true", OUTREACH_TRANSPORT_KEY: transportProof,
+      OUTREACH_ADAPTER_ENV: "production",
       HOSTINGER_AGENTIC_MAIL_API_TOKEN: "synthetic-provider-token", HOSTINGER_MAILBOX_RESOURCE_ID: mailbox,
       HOSTINGER_INBOUND_ENABLED: "true", HOSTINGER_WEBHOOK_SECRET: webhookBearer,
       HUBSPOT_INBOX_READ_TOKEN: "synthetic-crm-read-token",

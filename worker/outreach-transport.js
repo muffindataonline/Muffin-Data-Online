@@ -7,6 +7,7 @@ export function createTransport(requestApi = fetch) {
       const url = new URL(request.url);
       if (url.origin !== "https://outreach-transport.internal" || request.method !== "POST" ||
           !["/send", "/inbox", "/sent-evidence"].includes(url.pathname) ||
+          env.OUTREACH_ADAPTER_ENV !== "production" ||
           env.OUTREACH_ADAPTER_ENABLED !== "true") return new Response(null, { status: 404 });
       if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return new Response(null, { status: 401 });
       const client = createMailClient(env, requestApi);
