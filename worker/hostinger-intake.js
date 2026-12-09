@@ -61,7 +61,9 @@ export async function reconcileInbox(db, env, { page, since }, now) {
     const key = await sha256(row.messageId);
     statements.push(db.prepare(`INSERT INTO hostinger_inbox_messages
       (message_digest, inbox_uid, sender_email, received_at, recorded_at)
-      VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(message_digest) DO NOTHING`)
+      SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+        SELECT 1 FROM hostinger_inbox_messages WHERE inbox_uid = ?2 AND message_digest <> ?1
+      ) ON CONFLICT(message_digest) DO NOTHING`)
       .bind(key, row.uid, row.sender, new Date(at).toISOString(), now));
   }
   const writes = statements.length ? await db.batch(statements) : [];

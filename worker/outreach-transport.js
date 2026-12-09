@@ -1,4 +1,4 @@
-import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, validCommercialMessage } from "./hostinger-mail.js";
+import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, readInboundThread, validCommercialMessage } from "./hostinger-mail.js";
 import { bearerMatches, readBoundedJson } from "./mail-http.js";
 
 export function createTransport(requestApi = fetch) {
@@ -6,7 +6,7 @@ export function createTransport(requestApi = fetch) {
     async fetch(request, env) {
       const url = new URL(request.url);
       if (url.origin !== "https://outreach-transport.internal" || request.method !== "POST" ||
-          !["/send", "/inbox", "/sent-evidence"].includes(url.pathname) ||
+          !["/send", "/inbox", "/inbox-content", "/sent-evidence"].includes(url.pathname) ||
           env.OUTREACH_ADAPTER_ENV !== "production" ||
           env.OUTREACH_ADAPTER_ENABLED !== "true") return new Response(null, { status: 404 });
       if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return new Response(null, { status: 401 });
@@ -28,7 +28,13 @@ export function createTransport(requestApi = fetch) {
           return result(await hostingerDispatch(client, input));
         }
         if (url.pathname === "/sent-evidence") {
-          return result({ proof: await findSentReceipt(client, input.outreach_id, input.to) });
+          return result({ proof: await findSentReceipt(client, input.outreach_id, input.to, input.thread) });
+        }
+        if (url.pathname === "/inbox-content") {
+          if (!Number.isSafeInteger(input.uid) || input.uid < 1 ||
+              typeof input.to !== "string" || input.to.length > 254) return new Response(null, { status: 400 });
+          await client.verifyMailbox();
+          return result({ thread: await readInboundThread(client, input.uid, input.to) });
         }
         if (!Number.isSafeInteger(input.page) || input.page < 1 || input.page > 10000 ||
             !/^\d{4}-\d{2}-\d{2}$/.test(input.since ?? "")) return new Response(null, { status: 400 });

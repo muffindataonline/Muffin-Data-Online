@@ -190,7 +190,9 @@ const site = {
       if (url.hostname !== "www.muffindata.online") return json({ ok: false, error: "not_found" }, 404);
       if (url.pathname.startsWith("/internal/workflow/")) return handleWorkflowGateway(req, env);
       if (url.pathname === "/internal/outreach/outcome" || url.pathname === "/internal/mail/inbox" ||
-          url.pathname === "/internal/mail/sent-evidence" || url.pathname === "/internal/mail/crm-link") {
+          url.pathname === "/internal/mail/sent-evidence" || url.pathname === "/internal/mail/crm-link" ||
+          url.pathname === "/internal/mail/reply/content" || url.pathname === "/internal/mail/reply/approve" ||
+          url.pathname === "/internal/mail/reply/reconcile") {
         return handleInternalRequest(req, env);
       }
       return json({ ok: false, error: "not_found" }, 404);

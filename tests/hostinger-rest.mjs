@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMailClient, findSentReceipt, hostingerDispatch } from "../worker/hostinger-mail.js";
 import { createTransport } from "../worker/outreach-transport.js";
+import { sha256 } from "../worker/mail-http.js";
 
 const env = {
   HOSTINGER_AGENTIC_MAIL_API_TOKEN: "synthetic-only",
@@ -12,7 +13,9 @@ const env = {
 };
 const mailbox = { address: "hello@muffindata.online", resourceId: env.HOSTINGER_MAILBOX_RESOURCE_ID };
 const outbound = { outreach_id: "out_synthetic_reference", to: "sender@example.test", subject: "Meeting", text: "Synthetic body" };
-const original = { from: { address: outbound.to }, to: [{ address: mailbox.address }], messageId: "<source@example.test>" };
+const original = { uid: 17, path: "INBOX", flags: [], subject: "Question", from: { address: outbound.to },
+  to: [{ address: mailbox.address }], messageId: "<source@example.test>" };
+const originalBody = "Synthetic inbound enquiry";
 
 const clientWith = (handler) => createMailClient(env, async (rawUrl, init) => {
   const url = new URL(rawUrl);
@@ -38,7 +41,7 @@ test("REST send preflights a single mailbox and will never send if the token exc
 
 for (const [status, outcome] of [
   [204, "accepted"], [401, "permanent_rejection"], [403, "permanent_rejection"],
-  [422, "permanent_rejection"], [429, "temporary_rejection"], [500, "ambiguous"],
+  [422, "permanent_rejection"], [429, "ambiguous"], [500, "ambiguous"], [503, "ambiguous"],
   [302, "ambiguous"], [null, "ambiguous"],
 ]) {
   test("Hostinger send classifies " + (status ?? "an interrupted connection") + " without replay", async () => {
@@ -61,12 +64,12 @@ for (const [status, outcome] of [
 }
 
 test("Hostinger retries bounded reads on transient responses and honors longer provider backoff", async () => {
-  for (const seconds of ["0", "10"]) {
+  for (const [status, seconds] of [[429, "0"], [503, "0"], [503, "10"]]) {
     let reads = 0;
     let sends = 0;
     const client = clientWith((url) => {
       if (url.pathname === "/api/v1/me") return ++reads === 1
-        ? new Response(null, { status: 429, headers: { "retry-after": seconds } }) : identity(mailbox);
+        ? new Response(null, { status, headers: { "retry-after": seconds } }) : identity(mailbox);
       sends++;
       return new Response(null, { status: 204 });
     });
@@ -76,12 +79,19 @@ test("Hostinger retries bounded reads on transient responses and honors longer p
 });
 
 test("A reply uses the trusted Inbox UID only after exact thread and Sent checks", async () => {
-  for (const mode of ["clear", "exists", "wrong_identity"]) {
+  const contentHash = await sha256(JSON.stringify([original.messageId, outbound.to, original.subject, originalBody]));
+  for (const mode of ["clear", "exists", "wrong_identity", "changed_content", "answered", "read_retry"]) {
     let sends = 0;
+    let contentReads = 0;
     const client = clientWith((url, init) => {
       if (url.pathname === "/api/v1/me") return identity(mailbox);
       if (url.pathname.endsWith("/folders/INBOX/messages/17")) {
-        return Response.json({ data: { ...original, messageId: mode === "wrong_identity" ? "<new@example.test>" : original.messageId } });
+        return Response.json({ data: { ...original, messageId: mode === "wrong_identity" ? "<new@example.test>" : original.messageId,
+          flags: mode === "answered" ? ["\\Answered"] : [] } });
+      }
+      if (url.pathname.endsWith("/folders/INBOX/messages/17/text")) {
+        if (++contentReads === 1 && mode === "read_retry") return new Response(null, { status: 503 });
+        return Response.json({ data: { text: originalBody + (mode === "changed_content" ? " changed" : ""), html: null } });
       }
       if (url.pathname.endsWith("/folders/INBOX.Sent/messages/search")) {
         assert.deepEqual(JSON.parse(init.body), { header: "In-Reply-To:" + original.messageId });
@@ -91,9 +101,29 @@ test("A reply uses the trusted Inbox UID only after exact thread and Sent checks
       assert.deepEqual(JSON.parse(init.body).inReplyTo, { uid: 17, folder: "INBOX" });
       return new Response(null, { status: 204 });
     });
-    const result = await hostingerDispatch(client, { ...outbound, reply: { uid: 17, messageId: original.messageId } });
-    assert.equal(result.status, { clear: "accepted", exists: "ambiguous", wrong_identity: "permanent_rejection" }[mode]);
-    assert.equal(sends, mode === "clear" ? 1 : 0);
+    const result = await hostingerDispatch(client, { ...outbound, reply: { uid: 17, messageId: original.messageId, contentHash } });
+    assert.equal(result.status, { clear: "accepted", exists: "ambiguous", wrong_identity: "permanent_rejection",
+      changed_content: "permanent_rejection", answered: "ambiguous", read_retry: "accepted" }[mode]);
+    assert.equal(sends, ["clear", "read_retry"].includes(mode) ? 1 : 0);
+    if (mode === "read_retry") assert.equal(contentReads, 2);
+  }
+});
+
+test("Thread reconciliation rejects Sent copies with a changed subject, body or In-Reply-To", async () => {
+  const thread = { messageId: original.messageId, subject: outbound.subject, text: outbound.text };
+  for (const mode of ["exact", "other_subject", "other_thread", "other_body"]) {
+    const client = clientWith((url) => {
+      if (url.pathname === "/api/v1/me") return identity(mailbox);
+      if (url.pathname.endsWith("/search")) return Response.json({
+        data: [{ path: "INBOX.Sent", uid: 42, messageId: "<sent@example.test>", from: mailbox, to: [{ address: outbound.to }],
+          subject: mode === "other_subject" ? "Unapproved" : thread.subject,
+          inReplyTo: mode === "other_thread" ? "<other@example.test>" : thread.messageId }],
+        pagination: { total: 1 },
+      });
+      return Response.json({ data: { text: (mode === "other_body" ? "Unapproved" : thread.text) +
+        "\r\n\r\nReference: " + outbound.outreach_id } });
+    });
+    assert.equal(Boolean(await findSentReceipt(client, outbound.outreach_id, outbound.to, thread)), mode === "exact");
   }
 });
 
@@ -133,7 +163,7 @@ test("Only the private binding can reach the adapter and ambiguous thread header
 test("Nonproduction and unknown adapter environments never call Hostinger even with copied credentials", async () => {
   const adapter = createTransport(() => assert.fail("Hostinger access was unexpected"));
   for (const environment of ["development", "staging", "unknown", undefined]) {
-    for (const path of ["/send", "/inbox", "/sent-evidence"]) {
+    for (const path of ["/send", "/inbox", "/inbox-content", "/sent-evidence"]) {
       const response = await adapter.fetch(new Request("https://outreach-transport.internal" + path, {
         method: "POST", headers: { authorization: "Bearer " + env.OUTREACH_TRANSPORT_KEY },
         body: JSON.stringify(outbound),

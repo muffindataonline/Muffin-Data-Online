@@ -6,6 +6,7 @@ const encoding = new TextEncoder();
 const referencePattern = /^[a-z0-9_-]{8,80}$/i;
 const resourcePattern = /^[a-z0-9_-]{1,128}$/i;
 export const validMessageId = (id) => typeof id === "string" && /^<[^<>\s\x00-\x1f\x7f]{1,250}>$/.test(id);
+export const validContentHash = (hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash);
 
 export function validCommercialMessage(value) {
   if (typeof value?.outreach_id !== "string" || !referencePattern.test(value.outreach_id) ||
@@ -18,7 +19,7 @@ export function validCommercialMessage(value) {
     encoding.encode(value.subject).length <= 512 &&
     typeof value.text === "string" && !!value.text.trim() && encoding.encode(value.text).length <= 32 * 1024 &&
     (value.reply === undefined || (Number.isSafeInteger(value.reply?.uid) && value.reply.uid > 0 &&
-      validMessageId(value.reply.messageId)));
+      validMessageId(value.reply.messageId) && validContentHash(value.reply.contentHash)));
 }
 
 export function createMailClient(env, request = fetch, sleep = (ms) => new Promise((done) => setTimeout(done, ms))) {
@@ -37,7 +38,7 @@ export function createMailClient(env, request = fetch, sleep = (ms) => new Promi
       let result;
       try {
         result = await requestApi(path, method, payload);
-        if (result.ok) return (await readBoundedJson(result.body, 1024 * 1024)).parse();
+        if (result.status === 200) return (await readBoundedJson(result.body, 1024 * 1024)).parse();
         if (result.status !== 429 && result.status < 500) {
           await result.body?.cancel();
           break;
@@ -69,6 +70,9 @@ export function createMailClient(env, request = fetch, sleep = (ms) => new Promi
     async inboxMessage(uid) {
       return (await read(folder("INBOX") + "/" + uid)).data;
     },
+    async inboxText(uid) {
+      return (await read(folder("INBOX") + "/" + uid + "/text")).data;
+    },
     async sentSearch(filter) {
       return read(folder("INBOX.Sent") + "/search?page=1&perPage=20&sort=-uid", "POST", filter);
     },
@@ -80,17 +84,50 @@ export function createMailClient(env, request = fetch, sleep = (ms) => new Promi
 }
 
 const marker = (reference) => "Reference: " + reference;
+const sentBody = (text, reference) => text.trimEnd() + "\n\n" + marker(reference);
+
+export function classifyDispatchResult(result, reference) {
+  if (result?.reference === reference) {
+    if (result.status === "accepted") return { state: "accepted" };
+    if ((result.status === "temporary_rejection" && result.reason === "preflight_unavailable") ||
+        (result.status === "permanent_rejection" &&
+          ["provider_rejected_request", "inbox_identity_changed"].includes(result.reason))) {
+      return { state: "failed", errorDetail: result.status + ":" + result.reason };
+    }
+  }
+  return { state: "ambiguous" };
+}
+
+export async function readInboundThread(client, uid, recipient, expectedId) {
+  const validate = (message) => message?.uid === uid && message.path === "INBOX" &&
+    message.from?.address?.toLowerCase() === recipient && recipient !== commercialSender &&
+    validMessageId(message.messageId) && (!expectedId || message.messageId === expectedId) &&
+    (message.to?.some(({ address }) => address?.toLowerCase() === commercialSender) ?? false) &&
+    Array.isArray(message.flags);
+  const before = await client.inboxMessage(uid);
+  if (!validate(before)) return null;
+  const body = await client.inboxText(uid);
+  const after = await client.inboxMessage(uid);
+  if (!validate(after) || after.messageId !== before.messageId || after.subject !== before.subject ||
+      typeof body?.text !== "string" || !body.text.trim() || encoding.encode(body.text).length > 24 * 1024 ||
+      body.truncated === true || typeof after.subject !== "string" || encoding.encode(after.subject).length > 512) return null;
+  return {
+    messageId: after.messageId, subject: after.subject, text: body.text,
+    answered: after.flags.some((flag) => typeof flag === "string" && flag.toLowerCase() === "\\answered"),
+    contentHash: await sha256(JSON.stringify([after.messageId, recipient, after.subject, body.text])),
+  };
+}
 
 export async function hostingerDispatch(client, message) {
   const reference = message.outreach_id;
   try {
     await client.verifyMailbox();
     if (message.reply) {
-      const original = await client.inboxMessage(message.reply.uid);
-      if (original?.messageId !== message.reply.messageId || original.from?.address?.toLowerCase() !== message.to ||
-          !original.to?.some((recipient) => recipient.address?.toLowerCase() === commercialSender)) {
+      const original = await readInboundThread(client, message.reply.uid, message.to, message.reply.messageId);
+      if (!original || original.contentHash !== message.reply.contentHash) {
         return { status: "permanent_rejection", reference, reason: "inbox_identity_changed" };
       }
+      if (original.answered) return { status: "ambiguous", reference, reason: "existing_thread_reply" };
       const sent = await client.sentSearch({ header: "In-Reply-To:" + original.messageId });
       if (!Array.isArray(sent.data) || sent.data.length || sent.pagination?.total !== 0) {
         return { status: "ambiguous", reference, reason: "existing_thread_reply" };
@@ -102,13 +139,12 @@ export async function hostingerDispatch(client, message) {
   try {
     const response = await client.send({
       to: [message.to], displayName: "Muffin Data", subject: message.subject,
-      text: message.text.trimEnd() + "\n\n" + marker(reference),
+      text: sentBody(message.text, reference),
       ...(message.reply ? { inReplyTo: { uid: message.reply.uid, folder: "INBOX" } } : {}),
     });
     if (response.status === 204) return { status: "accepted", reference };
     await response.body?.cancel();
     // These responses reject the request. Retry policy remains an operator decision.
-    if (response.status === 429) return { status: "temporary_rejection", reference, reason: "provider_throttled" };
     if ([401, 403, 422].includes(response.status)) {
       return { status: "permanent_rejection", reference, reason: "provider_rejected_request" };
     }
@@ -118,7 +154,7 @@ export async function hostingerDispatch(client, message) {
   return { status: "ambiguous", reference, reason: "provider_acceptance_unknown" };
 }
 
-export async function findSentReceipt(client, reference, recipient) {
+export async function findSentReceipt(client, reference, recipient, thread) {
   if (typeof reference !== "string" || !referencePattern.test(reference) || typeof recipient !== "string") {
     throw new Error("invalid_reconciliation_request");
   }
@@ -129,7 +165,9 @@ export async function findSentReceipt(client, reference, recipient) {
   if (row.path !== "INBOX.Sent" || !Number.isSafeInteger(row.uid) || row.uid < 1 || !validMessageId(row.messageId) ||
       row.from?.address?.toLowerCase() !== commercialSender || row.to?.length !== 1 ||
       row.to[0].address?.toLowerCase() !== recipient || (row.cc?.length ?? 0) || (row.bcc?.length ?? 0)) return null;
+  if (thread && (row.inReplyTo !== thread.messageId || row.subject !== thread.subject)) return null;
   const text = (await client.sentText(row.uid))?.text;
   if (typeof text !== "string" || text.trimEnd().split(/\r?\n/).at(-1) !== marker(reference)) return null;
+  if (thread && text.replace(/\r\n/g, "\n").trimEnd() !== sentBody(thread.text, reference).replace(/\r\n/g, "\n")) return null;
   return sha256(row.messageId);
 }

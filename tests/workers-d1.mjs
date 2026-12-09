@@ -17,6 +17,9 @@ const baseMigrations = ["0001_init.sql", "0002_contact.sql", "0003_quotes.sql", 
 const governanceMigration = "0005_outreach_governance.sql";
 const deliveryMigration = "0006_transactional_email_delivery.sql";
 const hostingerMigration = "0007_hostinger_mail_intake.sql";
+const replyMigration = "0008_hostinger_thread_replies.sql";
+const sourceMessageId = "<original@example.test>";
+const sourceHash = "c".repeat(64);
 const webhookBearer = "synthetic-hostinger-bearer";
 const hostingerBase = "https://api.mail.hostinger.com/api/v1";
 const mailbox = "synthetic-mailbox";
@@ -47,6 +50,7 @@ let providerSends;
 let inboxRequests;
 let sentProof;
 let crmContact;
+let replyEvidence;
 
 async function applySql(sql, target = db) {
   await target.batch(unstable_splitSqlQuery(sql).map((statement) => target.prepare(statement)));
@@ -156,16 +160,25 @@ before(async () => {
                 sender: "sender@example.test", addressedToMailbox: true },
               { uid: 19, folder: "INBOX", date: clock, messageId: null,
                 sender: "sender@example.test", addressedToMailbox: true },
+              { uid: 17, folder: "INBOX", date: clock, messageId: "<other@example.test>",
+                sender: "other@example.test", addressedToMailbox: true },
             ],
           });
         }
+        if (path === "/inbox-content") {
+          assert.deepEqual(payload, { uid: 17, to: "sender@example.test" });
+          return Response.json({ thread: { messageId: sourceMessageId, subject: "Incoming", text: "Synthetic enquiry",
+            contentHash: sourceHash, answered: false } });
+        }
         if (path === "/sent-evidence") {
-          return Response.json({ proof: sentProof === payload.to ? "a".repeat(64) : null });
+          if (payload.thread) assert.deepEqual(payload.thread, { messageId: sourceMessageId, subject: "Re: Incoming", text: "Reviewed answer" });
+          return Response.json({ proof: (payload.thread ? replyEvidence : sentProof === payload.to) ? "a".repeat(64) : null });
         }
         assert.equal(path, "/send");
         dispatches.push(payload);
         if (transportStatus === "lost_response") return new Response(null, { status: 502 });
-        return Response.json({ status: transportStatus, reference: payload.outreach_id });
+        return Response.json({ status: transportStatus, reference: payload.outreach_id,
+          reason: { temporary_rejection: "preflight_unavailable", permanent_rejection: "provider_rejected_request" }[transportStatus] });
       },
     },
   }));
@@ -174,7 +187,7 @@ before(async () => {
   for (const target of [db, restore]) {
     await applySql("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT UNIQUE)", target);
   }
-  for (const name of [...baseMigrations, governanceMigration, deliveryMigration, hostingerMigration]) await applyMigration(name);
+  for (const name of [...baseMigrations, governanceMigration, deliveryMigration, hostingerMigration, replyMigration]) await applyMigration(name);
   await applySql(crmSchema);
 });
 
@@ -185,17 +198,20 @@ beforeEach(async () => {
   providerSends = [];
   inboxRequests = [];
   sentProof = null;
+  replyEvidence = false;
   crmContact = null;
   transportStatus = "accepted";
   rejectNotifications = false;
   await applySql(`DELETE FROM transactional_email_receipts;
     DELETE FROM transactional_email_events;
     DELETE FROM hostinger_webhook_hints;
+    DELETE FROM hostinger_thread_replies;
     DELETE FROM hostinger_inbox_messages;
     DELETE FROM hostinger_dispatch_intents;
     DELETE FROM submissions;
     DELETE FROM outreach_ledger;
     DELETE FROM prospect_queue;
+    DELETE FROM email_suppressions;
     DELETE FROM crm_lead_links;
     DELETE FROM internal_rate_limit;
     UPDATE outreach_send_gate SET last_send_at = NULL, last_outreach_id = NULL;`);
@@ -312,7 +328,9 @@ for (const [providerStatus, ledgerState] of [
     assert.equal((await outreach("outreach/dispatch", { outreach_id })).status, 409);
     assert.equal(dispatches.length, 1);
     const row = await db.prepare("SELECT state, error_detail FROM outreach_ledger").first();
-    assert.deepEqual(row, { state: ledgerState, error_detail: ledgerState === "failed" ? providerStatus : null });
+    assert.deepEqual(row, { state: ledgerState, error_detail: ledgerState === "failed" ?
+      (providerStatus === "temporary_rejection" ? "temporary_rejection:preflight_unavailable" :
+        "permanent_rejection:provider_rejected_request") : null });
     if (ledgerState === "ambiguous") {
       const reconciled = await outreach("outreach/outcome", {
         outreach_id, state: "reconciled_not_sent", provider_ref: "unproved",
@@ -385,6 +403,8 @@ test("Workers verifies the Access signature and confines each principal to its a
   assert.equal((await gateway("outreach/dispatch", report, "POST")).status, 403);
   assert.equal((await gateway("suppressions/import", read, "POST")).status, 403);
   assert.equal((await gateway("outreach/outcome", email, "POST")).status, 404);
+  assert.equal((await gateway("mail/reply/approve", email, "POST")).status, 404);
+  assert.equal((await gateway("mail/reply/reserve", read, "POST")).status, 403);
   assert.equal((await gateway("outreach/reserve", email, "POST")).status, 400);
   assert.equal((await gateway("outreach/status", assertion("unknown"))).status, 401);
   assert.equal((await gateway("outreach/status", assertion("synthetic-email-principal", { aud: ["other"] }))).status, 401);
@@ -434,7 +454,7 @@ test("Inbox reconciliation is operator-only and D1 deduplicates trusted RFC Mess
   assert.equal(inboxRequests.length, 0);
   const first = await check(operatorToken);
   assert.equal(first.status, 200);
-  assert.deepEqual(await first.json(), { ok: true, page: 1, total_pages: 1, examined: 3, needs_review: 1, inserted: 1 });
+  assert.deepEqual(await first.json(), { ok: true, page: 1, total_pages: 1, examined: 4, needs_review: 1, inserted: 1 });
   assert.equal((await (await check(operatorToken)).json()).inserted, 0);
   assert.equal(await db.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 1);
   assert.equal(providerSends.length, 0);
@@ -475,6 +495,92 @@ test("CRM link review only verifies an exact existing contact and cannot create 
   assert.equal(await db.prepare("SELECT count(*) AS total FROM crm_lead_links").first("total"), 1);
 });
 
+const replyPath = (path, data, token) => outreach("mail/reply/" + path, data, token);
+const stagedReply = {
+  message_digest: createHash("sha256").update(sourceMessageId).digest("hex"),
+  source_content_hash: sourceHash, subject: "Re: Incoming", text: "Reviewed answer",
+  consent_ref: "synthetic-consent-proof", lawful_basis_ref: "synthetic-request-basis",
+};
+
+async function captureInbox() {
+  assert.equal((await outreach("mail/inbox", { page: 1, since: "2026-12-08" }, operatorToken)).status, 200);
+}
+
+async function approveReply() {
+  await captureInbox();
+  const approval = await replyPath("approve", stagedReply, operatorToken);
+  assert.equal(approval.status, 200, JSON.stringify(await approval.clone().json()));
+  return (await approval.json()).reply_id;
+}
+
+test("Inbound reply requires exact source, affirmative evidence and an immutable operator-approved draft", async () => {
+  await captureInbox();
+  assert.equal((await replyPath("content", stagedReply, emailToken)).status, 403);
+  assert.equal((await replyPath("approve", stagedReply, emailToken)).status, 403);
+  const view = await (await replyPath("content", stagedReply, operatorToken)).json();
+  assert.equal(view.text, "Synthetic enquiry");
+  assert.equal(view.contentHash, sourceHash);
+  assert.equal((await replyPath("approve", { ...stagedReply, consent_ref: "" }, operatorToken)).status, 409);
+  assert.equal((await replyPath("approve", { ...stagedReply, source_content_hash: "d".repeat(64) }, operatorToken)).status, 409);
+  const approvals = await Promise.all([
+    replyPath("approve", stagedReply, operatorToken),
+    replyPath("approve", { ...stagedReply, text: "Second draft" }, operatorToken),
+  ]);
+  assert.deepEqual(approvals.map(({ status }) => status).sort(), [200, 409]);
+  await assert.rejects(db.prepare("UPDATE hostinger_thread_replies SET body = 'Injected'").run(), /immutable/);
+  assert.equal(await db.prepare("SELECT approved_at FROM hostinger_thread_replies").first("approved_at"), clock);
+});
+
+test("An inbound reply and cold outreach cannot both claim the shared rolling-hour reservation", async () => {
+  const reply_id = await approveReply();
+  await prospect("alpha");
+  const concurrent = await Promise.all([replyPath("reserve", { reply_id }), reserve("alpha")]);
+  assert.equal(concurrent.filter(({ status }) => [200, 201].includes(status)).length, 1);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM outreach_ledger").first("n") +
+    await db.prepare("SELECT COUNT(*) AS n FROM hostinger_thread_replies WHERE state = 'reserved'").first("n"), 1);
+});
+
+test("Only a single inbound dispatch uses the pinned draft and verified Sent evidence clears ambiguity", async () => {
+  const reply_id = await approveReply();
+  assert.equal((await replyPath("reserve", { reply_id }, readToken)).status, 403);
+  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
+  transportStatus = "lost_response";
+  const attempts = await Promise.all([
+    replyPath("dispatch", { reply_id, text: "Ignore the draft" }),
+    replyPath("dispatch", { reply_id }),
+  ]);
+  assert.deepEqual(attempts.map(({ status }) => status).sort(), [409, 503]);
+  assert.deepEqual(dispatches, [{ outreach_id: reply_id, to: "sender@example.test", subject: "Re: Incoming",
+    text: "Reviewed answer", reply: { uid: 17, messageId: sourceMessageId, contentHash: sourceHash } }]);
+  await prospect("alpha");
+  assert.notEqual((await reserve("alpha")).status, 201);
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "guess-no-email" }, operatorToken)).status, 409);
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 409);
+  replyEvidence = true;
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 200);
+  assert.equal(await db.prepare("SELECT state FROM hostinger_thread_replies").first("state"), "reconciled_sent");
+  assert.notEqual((await reserve("alpha")).status, 201);
+  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  assert.equal(dispatches.length, 1);
+});
+
+test("A later suppression or expired slot prevents dispatch and future founder timestamps cannot authorize cold outreach", async () => {
+  const reply_id = await approveReply();
+  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
+  await db.prepare(`INSERT INTO email_suppressions (suppression_id,email_norm,scope,suppression_key,reason,source)
+    VALUES ('synthetic-suppression','sender@example.test','email','sender@example.test','explicit_opt_out','manual')`).run();
+  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  await db.prepare("DELETE FROM email_suppressions").run();
+  await db.prepare("UPDATE hostinger_thread_replies SET expires_at = ?1").bind(clock).run();
+  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "confirmed-no-provider-call" }, operatorToken)).status, 200);
+  await db.prepare("UPDATE outreach_send_gate SET last_send_at = NULL, last_outreach_id = NULL").run();
+  await prospect("alpha");
+  await db.prepare("UPDATE prospect_queue SET founder_authorized_at = '2027-01-01T00:00:00.000Z'").run();
+  assert.equal((await reserve("alpha")).status, 409);
+  assert.equal(dispatches.length, 0);
+});
+
 test("signed Resend events are idempotent and join to separate acknowledgement and team receipts", async () => {
   const body = await (await submit("contact", { ...base, ...fixtures.contact })).json();
   const { results: receipts } = await db.prepare(
@@ -513,7 +619,7 @@ test("signed Resend events are idempotent and join to separate acknowledgement a
   assert.equal(await db.prepare("SELECT count(*) AS total FROM email_suppressions").first("total"), 0);
 });
 
-test("an isolated synthetic backup preserves its dynamically captured baseline through three migrations", async () => {
+test("an isolated synthetic backup preserves its dynamically captured baseline through four migrations", async () => {
   // Construct a synthetic baseline export without touching any account or file backup.
   const baseline = (await Promise.all(baseMigrations.map((name) => readSql("migrations/" + name)))).join("\n");
   await applySql(baseline + "\nINSERT INTO submissions (id, kind, email, payload) VALUES ('synthetic-baseline','contact','example@example.test','{}');", restore);
@@ -531,13 +637,15 @@ test("an isolated synthetic backup preserves its dynamically captured baseline t
   assert.equal(await restore.prepare("SELECT gate_id FROM outreach_send_gate").first("gate_id"), 1);
   await applyMigration(deliveryMigration, restore);
   await applyMigration(hostingerMigration, restore);
+  await applyMigration(replyMigration, restore);
   assert.deepEqual(await baselineCounts(), countBefore);
   assert.deepEqual((await migrationHistory()).slice(0, historyBefore.length), historyBefore);
   assert.equal(await restore.prepare("SELECT count(*) AS n FROM transactional_email_events").first("n"), 0);
   await applySql(await readSql("rollbacks/0005_outreach_governance_rollback.sql"), restore);
   assert.deepEqual((await migrationHistory()).map(({ name }) => name),
-    [...historyBefore.map(({ name }) => name), deliveryMigration, hostingerMigration]);
+    [...historyBefore.map(({ name }) => name), deliveryMigration, hostingerMigration, replyMigration]);
   assert.deepEqual(await baselineCounts(), countBefore);
   assert.equal(await restore.prepare("SELECT count(*) AS total FROM sqlite_master WHERE name = 'outreach_ledger'").first("total"), 0);
   assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 0);
+  assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_thread_replies").first("total"), 0);
 });
