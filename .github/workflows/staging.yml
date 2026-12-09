@@ -99,12 +99,20 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: bash scripts/ci/smoke-test.sh staging "${{ needs.resolve.outputs.tree }}"
+      - name: Deploy and verify disabled private staging scheduler
+        id: scheduler
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: bash scripts/ci/verify-staging-dispatch.sh
       - name: Record staging deployment
         run: |
           mkdir -p .marker
           jq --arg version "${{ steps.deploy.outputs.version }}" --arg run "${{ github.run_id }}" \
+             --arg scheduler_version "${{ steps.scheduler.outputs.version }}" \
              --arg staging_commit "${{ github.sha }}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-             '. + {environment:"staging", worker:"muffin-data-staging", worker_version:$version, staging_run_id:$run, staging_commit:$staging_commit, deployed_at:$at}' \
+             '. + {environment:"staging", worker:"muffin-data-staging", worker_version:$version, scheduler_version:$scheduler_version, staging_run_id:$run, staging_commit:$staging_commit, deployed_at:$at}' \
              .upstream/deployment.json > .marker/deployment.json
           cat .marker/deployment.json
           {

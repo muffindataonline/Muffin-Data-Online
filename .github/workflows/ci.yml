@@ -43,6 +43,14 @@ jobs:
           npx --no-install wrangler deploy --dry-run --config wrangler.outreach-scheduler.jsonc --env staging --outdir .wrangler/staging-scheduler-check
       - name: Build (SSR + prerender)
         run: npm run build
+      - name: Package and verify the shared release artifact
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          export TREE="$(git rev-parse 'HEAD^{tree}')" COMMIT="$GITHUB_SHA" REF="$GITHUB_REF_NAME"
+          export RUN_ID="$GITHUB_RUN_ID" RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          bash scripts/ci/package-release.sh
+          bash scripts/ci/verify-release.sh .release/out
       - name: Website and environment tests on the built site
         run: npm test
       - name: Release checks on the built site (SEO, canonicals, redirects)
