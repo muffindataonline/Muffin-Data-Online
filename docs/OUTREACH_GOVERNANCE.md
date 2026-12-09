@@ -1,6 +1,6 @@
 # Outreach governance
 
-The Worker mounts the internal API only on canonical production HTTPS when `OUTREACH_GOVERNANCE_ENABLED` is `true`. Production, development and staging declare all three toggles as `false`: `OUTREACH_GOVERNANCE_ENABLED`, `OUTREACH_SENDING_ENABLED` and `RESEND_DELIVERY_TRACKING_ENABLED`. Development, staging and local hosts suppress both mail paths and reject the internal endpoint even if production flags or credentials are present. Keep local Wrangler origin settings in local overrides and production origins limited to apex and www.
+The Worker mounts the governance API on canonical production HTTPS when `OUTREACH_GOVERNANCE_ENABLED` is `true`. Production, development and staging declare `OUTREACH_GOVERNANCE_ENABLED`, `OUTREACH_SENDING_ENABLED` and `RESEND_DELIVERY_TRACKING_ENABLED` as `false`. Development, staging and local hosts suppress both mail paths. Staging exposes only the signed status check described below. Keep local Wrangler origin settings in local overrides and production origins limited to apex and www.
 
 ## API access
 
@@ -8,10 +8,10 @@ Put Cloudflare Access Service Auth on the production path `/internal/workflow/*`
 
 ### Staging Email Desk authentication
 
-1. In Cloudflare Zero Trust, create a dedicated, short-lived service token named `muffin-data-email-desk-staging` under **Access controls → Service credentials → Service Tokens**. Store its Client Secret directly in the approved staging scheduler's secret store.
-2. Create a self-hosted Access application for `staging.muffindata.online/internal/workflow/outreach/status`. Limit its Service Auth policy to that exact token. Check existing Access application paths and policies before saving. Use the new application's audience, the exact team issuer and the token's Client ID to set `OUTREACH_STAGING_ACCESS_AUDIENCE`, `OUTREACH_STAGING_ACCESS_ISSUER` and `OUTREACH_STAGING_ACCESS_EMAIL_DESK` as bindings on `muffin-data-staging` only. The Worker does not need the Access Client Secret.
-3. Run `GET /internal/workflow/outreach/status` from the actual scheduler with its service credentials. Expect HTTP 200 with `environment: "staging"` and `sending_enabled: false`. A missing or mismatched identity must fail authentication. The Worker serves a fixed response with no database or provider access. Other internal routes remain closed in staging.
-4. Inspect the scheduler's workflow, execution identity, connector/tool permissions, secret bindings, and outbound network policy. The job needs only the staging Access credential and an HTTPS call to the exact gateway path. Verify that the runtime has no direct Hostinger connector, REST or SMTP credential, alternative mail relay, or usable inherited account session. Use permission inventory and a credential-free connectivity or policy check. Do not call a send endpoint.
+1. Generate 32 random bytes and encode them as 64 lowercase hex characters. Store the same value as `OUTREACH_STAGING_SIGNING_KEY` on the `muffin-data-staging` Worker and in the GitHub Actions `staging` environment. Keep the key out of logs, command arguments and chat. Limit the GitHub environment to the protected staging branch and keep its review controls.
+2. Promote the reviewed change through the existing development and staging workflow. After staging deployment, the separate **Verify signed staging Email Desk status** job uses only the staging signing key. It does not load Hostinger, deployment or SMTP credentials. It calls the fixed HTTPS status URL, rejects redirects, and expects an unsigned HTTP 401 and a signed HTTP 200 with sending disabled.
+3. The HMAC covers the method, full URL and expiry. The Worker accepts an expiry at most 60 seconds in the future. A captured request can be replayed within that window and can only retrieve a fixed status response. The handler needs no database or provider binding. Keep all staging sending flags disabled.
+4. The staging check has no mail connector. Verify the actual Email Desk scheduler separately by inspecting its identity, tools, credential bindings and outbound policy. Do not call a send endpoint.
 
 | Workflow | Worker secret name | Operations |
 | --- | --- | --- |

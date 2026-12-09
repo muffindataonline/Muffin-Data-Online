@@ -121,3 +121,23 @@ jobs:
           path: .marker/deployment.json
           retention-days: 90
           if-no-files-found: error
+
+  email-desk-status:
+    name: Verify signed staging Email Desk status
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Check signed and unsigned staging status
+        env:
+          OUTREACH_STAGING_SIGNING_KEY: ${{ secrets.OUTREACH_STAGING_SIGNING_KEY }}
+        run: node scripts/ci/check-staging-email-desk.mjs

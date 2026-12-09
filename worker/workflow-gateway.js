@@ -3,6 +3,7 @@ import { handleInternalRequest } from "./internal-routes.js";
 const prefix = "/internal/workflow";
 const canonical = "https://www.muffindata.online";
 export const STAGING_EMAIL_DESK_STATUS_PATH = "/internal/workflow/outreach/status";
+const stagingOrigin = "https://staging.muffindata.online";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const roles = ["EMAIL_DESK", "COMMERCIAL_DESK", "EXEC_REPORT"];
@@ -17,16 +18,20 @@ function decodeBase64Url(value) {
   return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (character) => character.charCodeAt(0));
 }
 
-async function verifyAccess(assertion, issuer, audience, principals, fetchKeys = fetch, now = Math.floor(Date.now() / 1000)) {
+export async function verifyWorkflowAccess(assertion, env, fetchKeys = fetch, now = Math.floor(Date.now() / 1000)) {
+  const issuer = env.OUTREACH_ACCESS_ISSUER;
+  const audience = env.OUTREACH_ACCESS_AUDIENCE;
   if (typeof issuer !== "string" || !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer) ||
       !audience || typeof assertion !== "string" || assertion.length > 8192) return null;
+  const ids = roles.map((role) => env["OUTREACH_ACCESS_" + role]);
+  if (ids.some((id) => !id) || new Set(ids).size !== roles.length) return null;
   try {
     const parts = assertion.split(".");
     if (parts.length !== 3) return null;
     const [headerBytes, claimsBytes, signature] = parts;
     const header = JSON.parse(decoder.decode(decodeBase64Url(headerBytes)));
     const claims = JSON.parse(decoder.decode(decodeBase64Url(claimsBytes)));
-    const role = principals.find(([, id]) => id === claims.common_name)?.[0];
+    const role = roles[ids.indexOf(claims.common_name)];
     if (!role || header.alg !== "RS256" || !/^[A-Za-z0-9_-]{1,128}$/.test(header.kid ?? "") ||
         claims.iss !== issuer || !Array.isArray(claims.aud) || !claims.aud.includes(audience) ||
         !Number.isInteger(claims.exp) || claims.exp <= now ||
@@ -47,26 +52,28 @@ async function verifyAccess(assertion, issuer, audience, principals, fetchKeys =
   }
 }
 
-export async function verifyWorkflowAccess(assertion, env, fetchKeys, now) {
-  const ids = roles.map((role) => env["OUTREACH_ACCESS_" + role]);
-  if (ids.some((id) => !id) || new Set(ids).size !== roles.length) return null;
-  return verifyAccess(assertion, env.OUTREACH_ACCESS_ISSUER, env.OUTREACH_ACCESS_AUDIENCE,
-    roles.map((role, index) => [role, ids[index]]), fetchKeys, now);
-}
-
 export async function handleStagingEmailDeskStatus(request, env) {
   const headers = { "Cache-Control": "no-store" };
-  if (new URL(request.url).origin !== "https://staging.muffindata.online") {
+  if (request.url !== stagingOrigin + STAGING_EMAIL_DESK_STATUS_PATH) {
     return new Response(null, { status: 404, headers });
   }
   if (request.method !== "GET") {
     return new Response(null, { status: 405, headers: { ...headers, Allow: "GET" } });
   }
-  const clientId = env.OUTREACH_STAGING_ACCESS_EMAIL_DESK;
-  if (!clientId) return new Response(null, { status: 401, headers });
-  const role = await verifyAccess(request.headers.get("cf-access-jwt-assertion"),
-    env.OUTREACH_STAGING_ACCESS_ISSUER, env.OUTREACH_STAGING_ACCESS_AUDIENCE, [["EMAIL_DESK", clientId]]);
-  if (!role) return new Response(null, { status: 401, headers });
+  const key = env.OUTREACH_STAGING_SIGNING_KEY;
+  const expires = request.headers.get("x-muffin-staging-expires");
+  const signature = request.headers.get("x-muffin-staging-signature");
+  const now = Math.floor(Date.now() / 1000);
+  if (!/^[0-9a-f]{64}$/.test(key ?? "") ||
+      !/^[0-9]{10}$/.test(expires ?? "") || Number(expires) <= now || Number(expires) > now + 60 ||
+      !/^[A-Za-z0-9_-]{43}$/.test(signature ?? "")) {
+    return new Response(null, { status: 401, headers });
+  }
+  const secret = await crypto.subtle.importKey("raw", encoder.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const input = encoder.encode(`muffin-staging-email-desk-v1\nGET\n${request.url}\n${expires}`);
+  if (!await crypto.subtle.verify("HMAC", secret, decodeBase64Url(signature), input)) {
+    return new Response(null, { status: 401, headers });
+  }
   return Response.json({ ok: true, environment: "staging", sending_enabled: false }, { headers });
 }
 
