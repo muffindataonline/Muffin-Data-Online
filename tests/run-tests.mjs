@@ -21,6 +21,7 @@ import {
   screenSuppression,
   failClosed,
   campaignPhase,
+  CAMPAIGN,
   normalizeEmail,
   normalizeDomain,
   REASON_CODES,
@@ -740,8 +741,15 @@ await test('T42', 'Server clock controls writes', 'caller time cannot reopen cam
   assert(response.status === 409, 'server cutoff must block');
   assert((await response.json()).reasons.includes(REASON_CODES.CAMPAIGN_WINDOW_CLOSED), 'wrong denial');
   assert(!campaignPhase('2026-12-07T16:16:59.999Z').coldOutreachAllowed, 'preauthorization');
-  assert(campaignPhase('2026-12-07T16:17:00.000Z').coldOutreachAllowed, 'authorization boundary');
+  assert(CAMPAIGN.launchAuthorizedAt === '2026-12-07T16:17:00.000Z', 'founder launch authorization timestamp');
+  assert(!campaignPhase(CAMPAIGN.launchAuthorizedAt).inboundReplyAllowed, 'launch authorization alone cannot send');
+  assert(!campaignPhase('2026-12-08T17:41:59.999Z').coldOutreachAllowed, 'before automated sending authorization');
+  assert(CAMPAIGN.automatedSendingAuthorizedAt === '2026-12-08T17:42:00.000Z', 'founder automated sending authorization timestamp');
+  const authorized = campaignPhase(CAMPAIGN.automatedSendingAuthorizedAt);
+  assert(authorized.coldOutreachAllowed && authorized.inboundReplyAllowed, 'automated sending authorization boundary');
   assert(campaignPhase('2026-12-25T18:29:59.999Z').coldOutreachAllowed, 'last instant in IST');
+  assert(!campaignPhase('2026-12-25T18:30:00.000Z').inboundReplyAllowed, 'monitoring phase cannot send replies');
+  assert(!campaignPhase('invalid').inboundReplyAllowed, 'invalid timestamps fail closed');
   assert(!campaignPhase('2026-12-31T18:30:00.000Z').coldOutreachAllowed, 'hard stop in IST');
   return 'server clock and all IST boundaries enforced';
 });
