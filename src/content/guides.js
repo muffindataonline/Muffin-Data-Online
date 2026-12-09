@@ -421,17 +421,17 @@ export const GUIDES = [
   // Kept distinct from the hub: compact directory table only, US law and process detail here.
   {
     path: "/data-buying-companies-usa",
-    updated: "2026-12-04",
+    updated: "2026-12-09",
     crumb: "Data buying companies in the USA",
     parent: ["Data buying companies", "/data-buying-companies"],
     metaTitle: "Data Buying Companies in the USA: A Seller's Guide | Muffin Data",
-    metaDescription: "Selling company data in the United States? Which US data buyers and platforms to research, the federal and state rules to check, and how a US sale works.",
+    metaDescription: "Find US data buyers, licensing platforms and marketplaces. See which seller enquiry routes are open and what to prepare before offering company data.",
     eyebrow: "United States · seller's guide",
     title: "Data Buying Companies in the USA:",
     titleAccent: "A Guide for US Businesses Selling Data.",
     intro: [
-      "The United States has more organizations that buy or license business data than any other market — AI developers, licensing platforms, cloud marketplaces and direct acquirers. It also has a patchwork of sector and state rules that decide what a US company may actually sell.",
-      "This guide is for US data owners. It lists the US-serving routes we could verify, then walks through the federal and state checkpoints and the steps of a typical US transaction. For full buyer profiles and other countries, see the global directory.",
+      "US businesses can approach a direct acquirer, work with a licensing platform or list a commercial data product on a marketplace. Each route has different entry requirements, and the sector, state and contractual rules that apply to your dataset still matter.",
+      "This guide shows which routes have a public way to start, what kind of seller each serves, and what to check before sharing company data. The global directory has fuller profiles and coverage of other markets.",
     ],
     cta: ASSESS,
     sections: [
@@ -442,6 +442,18 @@ export const GUIDES = [
         directory: "usa",
         compact: true,
         bg: "paper",
+      },
+      {
+        eyebrow: "Seller routes checked December 9, 2026",
+        title: "Where a US data owner can start.",
+        list: [
+          "Direct acquisition. Mode publishes a qualification route for operational records and says its strongest fit is teams primarily based in the US with several years of records they own. Muffin Data also accepts descriptions for individual review through its seller form.",
+          "Licensing through a platform. Protege invites data providers to become partners. Defined.ai has a Data Partner application for businesses offering existing datasets, with a separate application for collection and annotation suppliers.",
+          "Marketplace listings. AWS Data Exchange requires AWS Marketplace seller registration and provider qualification. Snowflake Marketplace describes provider onboarding and publishing listings. A provider listing gives subscribers a way to discover or acquire access to a product.",
+          "Direct model-developer enquiry. OpenAI’s public Data Partnerships page says it is not accepting submissions at present. Check the official programme page before relying on an older application link.",
+        ],
+        note: "The dated checks cover public entry routes. An enquiry, provider application or listing does not guarantee eligibility, a purchase or payment. Start with a high-level dataset description.",
+        links: [["Dataset readiness checklist", "/insights/how-to-sell-your-company-data"], ["Submit a dataset description to Muffin Data", "/sell-your-data"]],
       },
       {
         eyebrow: "Federal checkpoints",
