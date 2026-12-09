@@ -78,6 +78,19 @@ test("Hostinger retries bounded reads on transient responses and honors longer p
   }
 });
 
+test("Repeated 503 reads back off exponentially and stop without sending", async () => {
+  let reads = 0;
+  const pauses = [];
+  const client = createMailClient(env, async (url) => {
+    assert.equal(new URL(url).pathname, "/api/v1/me");
+    reads++;
+    return new Response(null, { status: 503 });
+  }, async (ms) => { pauses.push(ms); });
+  assert.equal((await hostingerDispatch(client, outbound)).status, "temporary_rejection");
+  assert.equal(reads, 3);
+  assert.deepEqual(pauses, [150, 300]);
+});
+
 test("A reply uses the trusted Inbox UID only after exact thread and Sent checks", async () => {
   const contentHash = await sha256(JSON.stringify([original.messageId, outbound.to, original.subject, originalBody]));
   for (const mode of ["clear", "exists", "wrong_identity", "changed_content", "answered", "read_retry"]) {

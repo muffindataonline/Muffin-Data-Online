@@ -506,8 +506,16 @@ async function captureInbox() {
   assert.equal((await outreach("mail/inbox", { page: 1, since: "2026-12-08" }, operatorToken)).status, 200);
 }
 
+async function linkReplyEnquiry() {
+  await db.prepare(`INSERT INTO crm_lead_links (email, hubspot_contact_id, inbox_uid, classification, verified_at)
+    VALUES ('sender@example.test', '123', 17, 'genuine', ?1)`).bind(clock).run();
+  crmContact = { id: "123", archived: false, properties: { email: "sender@example.test" } };
+  await attestCrm();
+}
+
 async function approveReply() {
   await captureInbox();
+  await linkReplyEnquiry();
   const approval = await replyPath("approve", stagedReply, operatorToken);
   assert.equal(approval.status, 200, JSON.stringify(await approval.clone().json()));
   return (await approval.json()).reply_id;
@@ -520,6 +528,8 @@ test("Inbound reply requires exact source, affirmative evidence and an immutable
   const view = await (await replyPath("content", stagedReply, operatorToken)).json();
   assert.equal(view.text, "Synthetic enquiry");
   assert.equal(view.contentHash, sourceHash);
+  assert.equal((await replyPath("approve", stagedReply, operatorToken)).status, 409);
+  await linkReplyEnquiry();
   assert.equal((await replyPath("approve", { ...stagedReply, consent_ref: "" }, operatorToken)).status, 409);
   assert.equal((await replyPath("approve", { ...stagedReply, source_content_hash: "d".repeat(64) }, operatorToken)).status, 409);
   const approvals = await Promise.all([
@@ -529,6 +539,19 @@ test("Inbound reply requires exact source, affirmative evidence and an immutable
   assert.deepEqual(approvals.map(({ status }) => status).sort(), [200, 409]);
   await assert.rejects(db.prepare("UPDATE hostinger_thread_replies SET body = 'Injected'").run(), /immutable/);
   assert.equal(await db.prepare("SELECT approved_at FROM hostinger_thread_replies").first("approved_at"), clock);
+});
+
+test("An inbound reply fails closed when the verified CRM enquiry is changed or stale", async () => {
+  const reply_id = await approveReply();
+  await db.prepare("UPDATE crm_lead_links SET inbox_uid = 99").run();
+  await attestCrm();
+  assert.equal((await replyPath("reserve", { reply_id })).status, 409);
+  await db.prepare("UPDATE crm_lead_links SET inbox_uid = 17").run();
+  await attestCrm();
+  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
+  await attestCrm(new Date(Date.parse(clock) - 86400000).toISOString());
+  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  assert.deepEqual(dispatches, []);
 });
 
 test("An inbound reply and cold outreach cannot both claim the shared rolling-hour reservation", async () => {

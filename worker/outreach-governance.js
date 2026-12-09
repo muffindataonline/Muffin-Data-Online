@@ -395,7 +395,7 @@ export const CRM_SNAPSHOT_SQL = `SELECT COALESCE(json_group_array(json_array(ema
   submission_id, inbox_uid, classification, verified_at)), '[]') AS snapshot
   FROM (SELECT * FROM crm_lead_links ORDER BY email COLLATE NOCASE)`;
 
-async function verifiedCrmSnapshot(db, now) {
+export async function verifiedCrmSnapshot(db, now) {
   const checkpoint = await db.prepare(`SELECT snapshot_sha256 FROM crm_evidence_checkpoint
     WHERE checkpoint_id = 1 AND julianday(verified_at) <= julianday(?1)
       AND julianday(verified_at) > julianday(?1, '-24 hours')`).bind(now).first();
@@ -410,7 +410,7 @@ async function verifiedCrmSnapshot(db, now) {
   return hash === checkpoint.snapshot_sha256 ? { snapshot, hash } : null;
 }
 
-const verifiedCrmAtWrite = (snapshotParam, hashParam) => `
+export const verifiedCrmAtWrite = (snapshotParam, hashParam) => `
   AND (${CRM_SNAPSHOT_SQL}) = ${snapshotParam}
   AND EXISTS (SELECT 1 FROM crm_evidence_checkpoint c
     WHERE c.checkpoint_id = 1 AND c.snapshot_sha256 = ${hashParam}

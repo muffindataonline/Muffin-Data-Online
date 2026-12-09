@@ -1,6 +1,6 @@
-import { campaignPhase, CAMPAIGN, newId, normalizeEmail } from "./outreach-governance.js";
+import { campaignPhase, CAMPAIGN, newId, normalizeEmail, verifiedCrmAtWrite, verifiedCrmSnapshot } from "./outreach-governance.js";
 import { classifyDispatchResult, validCommercialMessage, validContentHash, validMessageId } from "./hostinger-mail.js";
-import { requestTransport } from "./hostinger-intake.js";
+import { checkInboxCrmLink, requestTransport } from "./hostinger-intake.js";
 import { sha256 } from "./mail-http.js";
 
 const LIVE_STATES = "('reserved','sending','accepted','ambiguous','failed','expired')";
@@ -13,6 +13,11 @@ const SOURCE_CURRENT = `EXISTS (
   SELECT 1 FROM hostinger_inbox_messages i WHERE i.message_digest = r.message_digest
     AND i.inbox_uid = r.inbox_uid AND i.sender_email = r.recipient
     AND julianday(i.received_at) <= julianday(r.approved_at)
+)`;
+const GENUINE_ENQUIRY = `EXISTS (
+  SELECT 1 FROM crm_lead_links c JOIN hostinger_inbox_messages i ON i.message_digest = r.message_digest
+  WHERE c.email = r.recipient AND c.inbox_uid = r.inbox_uid AND c.classification = 'genuine'
+    AND julianday(c.verified_at) BETWEEN julianday(i.received_at) AND julianday(?1)
 )`;
 const freshApproval = `julianday(r.approved_at) BETWEEN julianday(?1, '-1 day') AND julianday(?1)`;
 const opaque = (value) => typeof value === "string" && /^[a-z0-9_.:-]{8,128}$/i.test(value);
@@ -35,6 +40,8 @@ export async function approveThreadReply(db, env, input, now) {
       !allowedWindow(now)) return null;
   const original = await retrieveReplyThread(db, env, input.message_digest);
   if (!original || original.answered || original.contentHash !== input.source_content_hash) return null;
+  const crm = await verifiedCrmSnapshot(db, now);
+  if (!crm || await checkInboxCrmLink(db, env, input.message_digest) !== "link_verified") return null;
   const id = newId("reply");
   if (!validCommercialMessage({ outreach_id: id, to: original.recipient, subject: input.subject, text: input.text })) return null;
 
@@ -44,31 +51,39 @@ export async function approveThreadReply(db, env, input, now) {
     SELECT ?2, r.message_digest, r.inbox_uid, ?3, ?4, r.recipient, ?5, ?6, ?7, ?8, ?1, 'approved', ?1
     FROM (SELECT message_digest, inbox_uid, sender_email AS recipient, received_at
       FROM hostinger_inbox_messages WHERE message_digest = ?9 AND inbox_uid = ?10 AND sender_email = ?11) r
-    WHERE julianday(r.received_at) <= julianday(?1) AND ${CLEAR_SUPPRESSIONS}
+    WHERE julianday(r.received_at) <= julianday(?1) AND ${CLEAR_SUPPRESSIONS} AND ${GENUINE_ENQUIRY}
+      ${verifiedCrmAtWrite("?12", "?13")}
     ON CONFLICT DO NOTHING RETURNING reply_id, state`)
     .bind(now, id, original.messageId, original.contentHash, input.subject, input.text, input.consent_ref,
-      input.lawful_basis_ref, input.message_digest, original.uid, original.recipient).first();
+      input.lawful_basis_ref, input.message_digest, original.uid, original.recipient, crm.snapshot, crm.hash).first();
 }
 
 export async function reserveThreadReply(db, id, now) {
   if (!opaque(id) || !allowedWindow(now)) return null;
+  const crm = await verifiedCrmSnapshot(db, now);
+  if (!crm) return null;
   const cutoff = new Date(Date.parse(now) - CAMPAIGN.minIntervalMinutes * 60000).toISOString();
   const expires = new Date(Date.parse(now) + CAMPAIGN.reservationTtlMinutes * 60000).toISOString();
   return db.prepare(`UPDATE hostinger_thread_replies AS r SET state = 'reserved', updated_at = ?1, expires_at = ?2
     WHERE reply_id = ?3 AND state = 'approved' AND ${freshApproval} AND ${CLEAR_SUPPRESSIONS} AND ${SOURCE_CURRENT}
+      AND ${GENUINE_ENQUIRY} ${verifiedCrmAtWrite("?5", "?6")}
       AND EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id = 1 AND (last_send_at IS NULL OR last_send_at <= ?4))
       AND NOT EXISTS (SELECT 1 FROM outreach_ledger WHERE state NOT IN ('reconciled_sent','reconciled_not_sent'))
       AND NOT EXISTS (SELECT 1 FROM hostinger_thread_replies WHERE state IN ${LIVE_STATES})
-    RETURNING reply_id, state, expires_at`).bind(now, expires, id, cutoff).first();
+    RETURNING reply_id, state, expires_at`).bind(now, expires, id, cutoff, crm.snapshot, crm.hash).first();
 }
 
 export async function dispatchThreadReply(db, env, id, now) {
   if (!opaque(id) || !allowedWindow(now)) return null;
+  const crm = await verifiedCrmSnapshot(db, now);
+  if (!crm) return null;
   const claim = await db.prepare(`UPDATE hostinger_thread_replies AS r SET state = 'sending', updated_at = ?1
     WHERE reply_id = ?2 AND state = 'reserved' AND updated_at <= ?1 AND expires_at > ?1
       AND ${freshApproval} AND ${CLEAR_SUPPRESSIONS} AND ${SOURCE_CURRENT}
+      AND ${GENUINE_ENQUIRY} ${verifiedCrmAtWrite("?3", "?4")}
       AND EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id = 1 AND last_outreach_id = ?2)
-    RETURNING recipient, subject, body, inbox_uid, source_message_id, source_content_hash`).bind(now, id).first();
+    RETURNING recipient, subject, body, inbox_uid, source_message_id, source_content_hash`)
+    .bind(now, id, crm.snapshot, crm.hash).first();
   if (!claim) return null;
   const message = {
     outreach_id: id, to: claim.recipient, subject: claim.subject, text: claim.body,
