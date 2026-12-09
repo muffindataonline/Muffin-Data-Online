@@ -18,6 +18,7 @@ const governanceMigration = "0005_outreach_governance.sql";
 const deliveryMigration = "0006_transactional_email_delivery.sql";
 const hostingerMigration = "0007_hostinger_mail_intake.sql";
 const replyMigration = "0008_hostinger_thread_replies.sql";
+const replyGateMigration = "0009_hostinger_reply_gate_release.sql";
 const sourceMessageId = "<original@example.test>";
 const sourceHash = "c".repeat(64);
 const webhookBearer = "synthetic-hostinger-bearer";
@@ -171,7 +172,9 @@ before(async () => {
             contentHash: sourceHash, answered: false } });
         }
         if (path === "/sent-evidence") {
-          if (payload.thread) assert.deepEqual(payload.thread, { messageId: sourceMessageId, subject: "Re: Incoming", text: "Reviewed answer" });
+          if (payload.thread) assert.deepEqual(payload.thread, {
+            messageId: sourceMessageId, subject: stagedReply.subject, text: stagedReply.text,
+          });
           return Response.json({ proof: (payload.thread ? replyEvidence : sentProof === payload.to) ? "a".repeat(64) : null });
         }
         assert.equal(path, "/send");
@@ -187,7 +190,7 @@ before(async () => {
   for (const target of [db, restore]) {
     await applySql("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT UNIQUE)", target);
   }
-  for (const name of [...baseMigrations, governanceMigration, deliveryMigration, hostingerMigration, replyMigration]) await applyMigration(name);
+  for (const name of [...baseMigrations, governanceMigration, deliveryMigration, hostingerMigration, replyMigration, replyGateMigration]) await applyMigration(name);
   await applySql(crmSchema);
 });
 
@@ -498,7 +501,9 @@ test("CRM link review only verifies an exact existing contact and cannot create 
 const replyPath = (path, data, token) => outreach("mail/reply/" + path, data, token);
 const stagedReply = {
   message_digest: createHash("sha256").update(sourceMessageId).digest("hex"),
-  source_content_hash: sourceHash, subject: "Re: Incoming", text: "Reviewed answer",
+  source_content_hash: sourceHash,
+  subject: "Re: Incoming",
+  text: "Would you be open to a founder-led meeting? Please share your preferred date, time and timezone. Reply STOP to opt out.\n\nBest regards,\nKush Soni\nFounder & Managing Director\nMuffin Data\nhttps://muffindata.online",
   consent_ref: "synthetic-consent-proof", lawful_basis_ref: "synthetic-request-basis",
 };
 
@@ -532,9 +537,16 @@ test("Inbound reply requires exact source, affirmative evidence and an immutable
   await linkReplyEnquiry();
   assert.equal((await replyPath("approve", { ...stagedReply, consent_ref: "" }, operatorToken)).status, 409);
   assert.equal((await replyPath("approve", { ...stagedReply, source_content_hash: "d".repeat(64) }, operatorToken)).status, 409);
+  for (const draft of [
+    { subject: "Re: Pricing" },
+    { text: stagedReply.text.replace("preferred date, time and timezone", "preferred time") },
+    { text: stagedReply.text.replace("Reply STOP to opt out.", "") },
+    { text: stagedReply.text.replace("founder-led meeting", "chat") },
+    { text: stagedReply.text.replace("Kush Soni", "Unknown Sender") },
+  ]) assert.equal((await replyPath("approve", { ...stagedReply, ...draft }, operatorToken)).status, 409);
   const approvals = await Promise.all([
     replyPath("approve", stagedReply, operatorToken),
-    replyPath("approve", { ...stagedReply, text: "Second draft" }, operatorToken),
+    replyPath("approve", { ...stagedReply, text: "Thanks for your enquiry. " + stagedReply.text }, operatorToken),
   ]);
   assert.deepEqual(approvals.map(({ status }) => status).sort(), [200, 409]);
   await assert.rejects(db.prepare("UPDATE hostinger_thread_replies SET body = 'Injected'").run(), /immutable/);
@@ -574,7 +586,7 @@ test("Only a single inbound dispatch uses the pinned draft and verified Sent evi
   ]);
   assert.deepEqual(attempts.map(({ status }) => status).sort(), [409, 503]);
   assert.deepEqual(dispatches, [{ outreach_id: reply_id, to: "sender@example.test", subject: "Re: Incoming",
-    text: "Reviewed answer", reply: { uid: 17, messageId: sourceMessageId, contentHash: sourceHash } }]);
+    text: stagedReply.text, reply: { uid: 17, messageId: sourceMessageId, contentHash: sourceHash } }]);
   await prospect("alpha");
   assert.notEqual((await reserve("alpha")).status, 201);
   assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "guess-no-email" }, operatorToken)).status, 409);
@@ -597,7 +609,8 @@ test("A later suppression or expired slot prevents dispatch and future founder t
   await db.prepare("UPDATE hostinger_thread_replies SET expires_at = ?1").bind(clock).run();
   assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
   assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "confirmed-no-provider-call" }, operatorToken)).status, 200);
-  await db.prepare("UPDATE outreach_send_gate SET last_send_at = NULL, last_outreach_id = NULL").run();
+  assert.deepEqual(await db.prepare("SELECT last_send_at, last_outreach_id FROM outreach_send_gate").first(),
+    { last_send_at: null, last_outreach_id: null });
   await prospect("alpha");
   await db.prepare("UPDATE prospect_queue SET founder_authorized_at = '2027-01-01T00:00:00.000Z'").run();
   assert.equal((await reserve("alpha")).status, 409);
@@ -642,7 +655,7 @@ test("signed Resend events are idempotent and join to separate acknowledgement a
   assert.equal(await db.prepare("SELECT count(*) AS total FROM email_suppressions").first("total"), 0);
 });
 
-test("an isolated synthetic backup preserves its dynamically captured baseline through four migrations", async () => {
+test("an isolated synthetic backup preserves the 0006 baseline and its append-only audit evidence", async () => {
   // Construct a synthetic baseline export without touching any account or file backup.
   const baseline = (await Promise.all(baseMigrations.map((name) => readSql("migrations/" + name)))).join("\n");
   await applySql(baseline + "\nINSERT INTO submissions (id, kind, email, payload) VALUES ('synthetic-baseline','contact','example@example.test','{}');", restore);
@@ -659,14 +672,31 @@ test("an isolated synthetic backup preserves its dynamically captured baseline t
   await applyMigration(governanceMigration, restore);
   assert.equal(await restore.prepare("SELECT gate_id FROM outreach_send_gate").first("gate_id"), 1);
   await applyMigration(deliveryMigration, restore);
+  await restore.prepare(`INSERT INTO outreach_audit_log (audit_id,actor,action,outcome)
+    VALUES ('synthetic-qa-record','synthetic-qa','migration-check','info')`).run();
+  await restore.prepare(`INSERT INTO transactional_email_receipts (provider_id,submission_id,purpose)
+    VALUES ('synthetic-receipt','synthetic-baseline','ack')`).run();
+  await restore.prepare(`INSERT INTO transactional_email_events (event_id,provider_id,event_type,occurred_at)
+    VALUES ('synthetic-event','synthetic-receipt','email.delivered',?1)`).bind(clock).run();
+  const schemaThrough0006 = () => restore.prepare(`SELECT type,name,sql FROM sqlite_schema
+    WHERE tbl_name IN ('transactional_email_receipts','transactional_email_events','outreach_audit_log')
+    ORDER BY type,name`).all().then(({ results }) => results);
+  const ddlBefore = await schemaThrough0006();
+  const historyThrough0006 = await migrationHistory();
   await applyMigration(hostingerMigration, restore);
   await applyMigration(replyMigration, restore);
+  await applyMigration(replyGateMigration, restore);
   assert.deepEqual(await baselineCounts(), countBefore);
-  assert.deepEqual((await migrationHistory()).slice(0, historyBefore.length), historyBefore);
-  assert.equal(await restore.prepare("SELECT count(*) AS n FROM transactional_email_events").first("n"), 0);
+  assert.deepEqual((await migrationHistory()).slice(0, historyThrough0006.length), historyThrough0006);
+  assert.deepEqual(await schemaThrough0006(), ddlBefore);
+  assert.equal(await restore.prepare("SELECT action FROM outreach_audit_log WHERE audit_id = 'synthetic-qa-record'").first("action"), "migration-check");
+  await assert.rejects(restore.prepare("DELETE FROM outreach_audit_log WHERE audit_id = 'synthetic-qa-record'").run(), /append_only/);
+  await assert.rejects(restore.prepare("UPDATE outreach_audit_log SET outcome = 'error' WHERE audit_id = 'synthetic-qa-record'").run(), /append_only/);
+  assert.equal(await restore.prepare("SELECT purpose FROM transactional_email_receipts WHERE provider_id = 'synthetic-receipt'").first("purpose"), "ack");
+  assert.equal(await restore.prepare("SELECT event_type FROM transactional_email_events WHERE event_id = 'synthetic-event'").first("event_type"), "email.delivered");
   await applySql(await readSql("rollbacks/0005_outreach_governance_rollback.sql"), restore);
   assert.deepEqual((await migrationHistory()).map(({ name }) => name),
-    [...historyBefore.map(({ name }) => name), deliveryMigration, hostingerMigration, replyMigration]);
+    [...historyBefore.map(({ name }) => name), deliveryMigration, hostingerMigration, replyMigration, replyGateMigration]);
   assert.deepEqual(await baselineCounts(), countBefore);
   assert.equal(await restore.prepare("SELECT count(*) AS total FROM sqlite_master WHERE name = 'outreach_ledger'").first("total"), 0);
   assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 0);

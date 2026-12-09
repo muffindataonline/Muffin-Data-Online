@@ -40,7 +40,8 @@ export const BUSINESS_TABLES = Object.freeze([
 export const TELEMETRY_TABLES = Object.freeze(['outreach_audit_log', 'internal_rate_limit']);
 
 export const CAMPAIGN = Object.freeze({
-  authorizedAt: '2026-12-07T21:47:00+05:30',
+  launchAuthorizedAt: '2026-12-07T16:17:00.000Z',
+  automatedSendingAuthorizedAt: '2026-12-08T17:42:00.000Z',
   coldOutreachLastDayIST: '2026-12-25',
   followUpOnlyFirstDayIST: '2026-12-26',
   followUpOnlyLastDayIST: '2026-12-31',
@@ -132,18 +133,21 @@ export function istDate(iso) {
  */
 export function campaignPhase(nowIso) {
   const day = istDate(nowIso);
-  if (day && new Date(nowIso) < new Date(CAMPAIGN.authorizedAt)) return { phase: 'not_authorized', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_NOT_AUTHORIZED, day };
-  if (!day) return { phase: 'closed', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED };
-  if (day < CAMPAIGN.coldOutreachLastDayIST) {
-    return { phase: 'cold_outreach', coldOutreachAllowed: true, day };
+  const instant = Date.parse(nowIso);
+  const closed = { coldOutreachAllowed: false, inboundReplyAllowed: false };
+  if (!day || !Number.isFinite(instant)) {
+    return { phase: 'closed', ...closed, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED };
   }
-  if (day === CAMPAIGN.coldOutreachLastDayIST) {
-    return { phase: 'cold_outreach', coldOutreachAllowed: true, day };
+  if (instant < Date.parse(CAMPAIGN.launchAuthorizedAt) || instant < Date.parse(CAMPAIGN.automatedSendingAuthorizedAt)) {
+    return { phase: 'not_authorized', ...closed, reason: REASON_CODES.CAMPAIGN_NOT_AUTHORIZED, day };
+  }
+  if (day <= CAMPAIGN.coldOutreachLastDayIST) {
+    return { phase: 'cold_outreach', coldOutreachAllowed: true, inboundReplyAllowed: true, day };
   }
   if (day <= CAMPAIGN.followUpOnlyLastDayIST) {
-    return { phase: 'followup_only', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
+    return { phase: 'followup_only', ...closed, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
   }
-  return { phase: 'closed', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
+  return { phase: 'closed', ...closed, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
 }
 
 export function minutesBetween(aIso, bIso) {

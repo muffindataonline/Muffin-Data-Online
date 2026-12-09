@@ -43,13 +43,16 @@ export function createMailClient(env, request = fetch, sleep = (ms) => new Promi
           await result.body?.cancel();
           break;
         }
-      } catch {}
+      } catch {
+        // Read requests can be retried within the same attempt and delay budget.
+      }
       const retry = result?.headers.get("retry-after");
-      const backoff = 150 * (2 ** attempt);
+      const backoff = 200 * (2 ** attempt);
       const delay = retry ? (/^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()) : backoff;
       if (result?.body && !result.bodyUsed) await result.body.cancel();
-      if (attempt === 2 || !Number.isFinite(delay) || delay > 1000) break;
-      await sleep(Math.max(backoff, delay));
+      if (attempt === 2 || delay > 900) break;
+      // Do not retry before the provider's requested time.
+      await sleep(Number.isFinite(delay) ? Math.max(backoff, delay) : backoff);
     }
     throw new Error("mail_read_unavailable");
   };

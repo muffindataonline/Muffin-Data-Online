@@ -21,7 +21,25 @@ const GENUINE_ENQUIRY = `EXISTS (
 )`;
 const freshApproval = `julianday(r.approved_at) BETWEEN julianday(?1, '-1 day') AND julianday(?1)`;
 const opaque = (value) => typeof value === "string" && /^[a-z0-9_.:-]{8,128}$/i.test(value);
-const allowedWindow = (now) => !["closed", "not_authorized"].includes(campaignPhase(now).phase);
+const SIGNATURE = "Best regards,\nKush Soni\nFounder & Managing Director\nMuffin Data\nhttps://muffindata.online";
+
+function validMeetingReply(subject, text) {
+  if (typeof subject !== "string" || typeof text !== "string") return false;
+  const normalized = text.replace(/\r\n/g, "\n").trimEnd();
+  if (!normalized.endsWith("\n\n" + SIGNATURE)) return false;
+  const body = normalized.slice(0, -SIGNATURE.length);
+  const content = subject + "\n" + body;
+  return /\b(?:founder[ -]led (?:meeting|call)|founder (?:meeting|call)|meeting with kush|introductory (?:call|meeting) with (?:kush|(?:our |the )?founder))\b/i.test(content) &&
+    /\bpreferred\b/i.test(body) && /\bdate\b/i.test(body) && /\btime\b/i.test(body) && /\btime ?zone\b/i.test(body) &&
+    /\b(?:reply\b[^.\n]{0,70}\b(?:stop|opt[ -]?out|unsubscribe|do not (?:contact|email))|(?:opt[ -]?out|unsubscribe)\b[^.\n]{0,70}\breply)\b/i.test(body) &&
+    !/\b(?:buyers?|suppliers?|counterpart(?:y|ies)|datasets?|prices?|pricing|offers?|negotiat(?:e|ion)|introduce|introduction|calendar invitations?|commitments?)\b/i.test(content);
+}
+
+async function hasReviewedMeetingDraft(db, id, state) {
+  const draft = await db.prepare("SELECT subject, body FROM hostinger_thread_replies WHERE reply_id = ?1 AND state = ?2")
+    .bind(id, state).first();
+  return !!draft && validMeetingReply(draft.subject, draft.body);
+}
 
 export async function retrieveReplyThread(db, env, messageDigest) {
   if (!validContentHash(messageDigest)) return null;
@@ -37,7 +55,7 @@ export async function retrieveReplyThread(db, env, messageDigest) {
 
 export async function approveThreadReply(db, env, input, now) {
   if (!validContentHash(input.source_content_hash) || !opaque(input.consent_ref) || !opaque(input.lawful_basis_ref) ||
-      !allowedWindow(now)) return null;
+      !campaignPhase(now).inboundReplyAllowed || !validMeetingReply(input.subject, input.text)) return null;
   const original = await retrieveReplyThread(db, env, input.message_digest);
   if (!original || original.answered || original.contentHash !== input.source_content_hash) return null;
   const crm = await verifiedCrmSnapshot(db, now);
@@ -59,7 +77,7 @@ export async function approveThreadReply(db, env, input, now) {
 }
 
 export async function reserveThreadReply(db, id, now) {
-  if (!opaque(id) || !allowedWindow(now)) return null;
+  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedMeetingDraft(db, id, "approved")) return null;
   const crm = await verifiedCrmSnapshot(db, now);
   if (!crm) return null;
   const cutoff = new Date(Date.parse(now) - CAMPAIGN.minIntervalMinutes * 60000).toISOString();
@@ -74,7 +92,7 @@ export async function reserveThreadReply(db, id, now) {
 }
 
 export async function dispatchThreadReply(db, env, id, now) {
-  if (!opaque(id) || !allowedWindow(now)) return null;
+  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedMeetingDraft(db, id, "reserved")) return null;
   const crm = await verifiedCrmSnapshot(db, now);
   if (!crm) return null;
   const claim = await db.prepare(`UPDATE hostinger_thread_replies AS r SET state = 'sending', updated_at = ?1

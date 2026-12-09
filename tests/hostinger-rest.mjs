@@ -88,7 +88,7 @@ test("Repeated 503 reads back off exponentially and stop without sending", async
   }, async (ms) => { pauses.push(ms); });
   assert.equal((await hostingerDispatch(client, outbound)).status, "temporary_rejection");
   assert.equal(reads, 3);
-  assert.deepEqual(pauses, [150, 300]);
+  assert.deepEqual(pauses, [200, 400]);
 });
 
 test("A reply uses the trusted Inbox UID only after exact thread and Sent checks", async () => {
