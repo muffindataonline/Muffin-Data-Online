@@ -9,12 +9,14 @@ import { after, before, beforeEach, test } from "node:test";
 import { unstable_splitSqlQuery } from "wrangler";
 import { base, fixtures } from "./submission-fixtures.js";
 import { CRM_SNAPSHOT_SQL } from "../worker/outreach-governance.js";
+import { checkStagingEmailDesk } from "../scripts/ci/check-staging-email-desk.mjs";
 
 const require = createRequire(import.meta.url);
 const requireWrangler = createRequire(require.resolve("wrangler"));
 const { Miniflare, convertV4MiniflareOptions } = requireWrangler("miniflare");
 const { build } = requireWrangler("esbuild");
 const origin = "https://www.muffindata.online";
+const stagingOrigin = "https://staging.muffindata.online";
 const baseMigrations = ["0001_init.sql", "0002_contact.sql", "0003_quotes.sql", "0004_submissions.sql"];
 const governanceMigration = "0005_outreach_governance.sql";
 const deliveryMigration = "0006_transactional_email_delivery.sql";
@@ -35,6 +37,7 @@ const operatorToken = "synthetic-operator-test-token";
 const transportProof = "synthetic-transport-proof";
 const issuer = "https://synthetic-access.cloudflareaccess.com";
 const audience = "synthetic-workflow-audience";
+const stagingKey = "ab".repeat(32);
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const testJwk = { ...keys.publicKey.export({ format: "jwk" }), kid: "synthetic-jwk", alg: "RS256" };
 const crmSchema = `CREATE TABLE crm_lead_links (email TEXT PRIMARY KEY COLLATE NOCASE,
@@ -93,6 +96,9 @@ before(async () => {
             if (env.DB && path.startsWith('/api/submissions/') && request.headers.has('x-test-db-down')) {
               return worker.fetch(request, { ...env, DB: undefined });
             }
+            if (new URL(request.url).hostname === 'staging.muffindata.online') {
+              return worker.fetch(request, { ...env, APP_ENV: 'staging', DB: undefined });
+            }
             return worker.fetch(request, env);
           },
         };`,
@@ -120,6 +126,7 @@ before(async () => {
       OUTREACH_ACCESS_EMAIL_DESK: "synthetic-email-principal",
       OUTREACH_ACCESS_COMMERCIAL_DESK: "synthetic-commercial-principal",
       OUTREACH_ACCESS_EXEC_REPORT: "synthetic-report-principal",
+      OUTREACH_STAGING_SIGNING_KEY: stagingKey,
     },
     outboundService: async (request) => {
       if (request.url === issuer + "/cdn-cgi/access/certs") {
@@ -418,6 +425,46 @@ test("Workers verifies the Access signature and confines each principal to its a
   assert.equal((await runtime.dispatchFetch(origin + "/internal/outreach/reserve", {
     method: "POST", headers: { authorization: "Bearer " + emailToken },
   })).status, 404);
+});
+
+test("staging accepts signed Email Desk status checks and never reaches a mail provider", async () => {
+  const path = "/internal/workflow/outreach/status";
+  const endpoint = stagingOrigin + path;
+  let validHeaders;
+  const request = async (url, options) => {
+    assert.equal(url, endpoint);
+    assert.equal(options.redirect, "error");
+    const response = await runtime.dispatchFetch(url, options);
+    if (options.headers["x-muffin-staging-signature"]) {
+      validHeaders = options.headers;
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+    }
+    return response;
+  };
+  await checkStagingEmailDesk(stagingKey, request);
+  await assert.rejects(checkStagingEmailDesk("fe".repeat(32), request), /Signed gateway probe must succeed/);
+  await checkStagingEmailDesk(stagingKey, request);
+  const now = Math.floor(Date.now() / 1000);
+  for (const expires of [now - 1, now + 120]) {
+    const signature = createHmac("sha256", stagingKey)
+      .update(`muffin-staging-email-desk-v1\nGET\n${endpoint}\n${expires}`).digest("base64url");
+    const headers = { "x-muffin-staging-expires": String(expires), "x-muffin-staging-signature": signature };
+    assert.equal((await runtime.dispatchFetch(endpoint, { headers })).status, 401);
+  }
+  assert.equal((await runtime.dispatchFetch(endpoint, { headers: {
+    "cf-access-jwt-assertion": assertion("synthetic-email-principal"), authorization: "Bearer " + emailToken,
+  } })).status, 401);
+  assert.equal((await runtime.dispatchFetch(endpoint + "?send=1", { headers: validHeaders })).status, 404);
+  assert.equal((await runtime.dispatchFetch(origin + path, { headers: validHeaders })).status, 401);
+  assert.equal((await runtime.dispatchFetch(endpoint, { method: "POST", headers: validHeaders })).status, 405);
+  for (const route of ["outreach/reserve", "outreach/dispatch", "mail/reply/dispatch", "suppressions/import"]) {
+    assert.equal((await runtime.dispatchFetch(stagingOrigin + "/internal/workflow/" + route, {
+      method: "POST", headers: validHeaders,
+    })).status, 404);
+  }
+  assert.equal(dispatches.length, 0);
+  assert.equal(providerSends.length, 0);
+  assert.equal(notifications.length, 0);
 });
 
 test("workerd runs the private REST adapter against mock HTTPS only", async () => {

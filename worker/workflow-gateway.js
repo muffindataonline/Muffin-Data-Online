@@ -2,6 +2,8 @@ import { handleInternalRequest } from "./internal-routes.js";
 
 const prefix = "/internal/workflow";
 const canonical = "https://www.muffindata.online";
+export const STAGING_EMAIL_DESK_STATUS_PATH = "/internal/workflow/outreach/status";
+const stagingOrigin = "https://staging.muffindata.online";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const roles = ["EMAIL_DESK", "COMMERCIAL_DESK", "EXEC_REPORT"];
@@ -48,6 +50,31 @@ export async function verifyWorkflowAccess(assertion, env, fetchKeys = fetch, no
   } catch {
     return null;
   }
+}
+
+export async function handleStagingEmailDeskStatus(request, env) {
+  const headers = { "Cache-Control": "no-store" };
+  if (request.url !== stagingOrigin + STAGING_EMAIL_DESK_STATUS_PATH) {
+    return new Response(null, { status: 404, headers });
+  }
+  if (request.method !== "GET") {
+    return new Response(null, { status: 405, headers: { ...headers, Allow: "GET" } });
+  }
+  const key = env.OUTREACH_STAGING_SIGNING_KEY;
+  const expires = request.headers.get("x-muffin-staging-expires");
+  const signature = request.headers.get("x-muffin-staging-signature");
+  const now = Math.floor(Date.now() / 1000);
+  if (!/^[0-9a-f]{64}$/.test(key ?? "") ||
+      !/^[0-9]{10}$/.test(expires ?? "") || Number(expires) <= now || Number(expires) > now + 60 ||
+      !/^[A-Za-z0-9_-]{43}$/.test(signature ?? "")) {
+    return new Response(null, { status: 401, headers });
+  }
+  const secret = await crypto.subtle.importKey("raw", encoder.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const input = encoder.encode(`muffin-staging-email-desk-v1\nGET\n${request.url}\n${expires}`);
+  if (!await crypto.subtle.verify("HMAC", secret, decodeBase64Url(signature), input)) {
+    return new Response(null, { status: 401, headers });
+  }
+  return Response.json({ ok: true, environment: "staging", sending_enabled: false }, { headers });
 }
 
 export async function handleWorkflowGateway(request, env) {
