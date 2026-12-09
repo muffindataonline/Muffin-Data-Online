@@ -40,7 +40,8 @@ export const BUSINESS_TABLES = Object.freeze([
 export const TELEMETRY_TABLES = Object.freeze(['outreach_audit_log', 'internal_rate_limit']);
 
 export const CAMPAIGN = Object.freeze({
-  authorizedAt: '2026-12-07T21:47:00+05:30',
+  launchAuthorizedAt: '2026-12-07T16:17:00.000Z',
+  automatedSendingAuthorizedAt: '2026-12-08T17:42:00.000Z',
   coldOutreachLastDayIST: '2026-12-25',
   followUpOnlyFirstDayIST: '2026-12-26',
   followUpOnlyLastDayIST: '2026-12-31',
@@ -132,18 +133,21 @@ export function istDate(iso) {
  */
 export function campaignPhase(nowIso) {
   const day = istDate(nowIso);
-  if (day && new Date(nowIso) < new Date(CAMPAIGN.authorizedAt)) return { phase: 'not_authorized', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_NOT_AUTHORIZED, day };
-  if (!day) return { phase: 'closed', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED };
-  if (day < CAMPAIGN.coldOutreachLastDayIST) {
-    return { phase: 'cold_outreach', coldOutreachAllowed: true, day };
+  const instant = Date.parse(nowIso);
+  const closed = { coldOutreachAllowed: false, inboundReplyAllowed: false };
+  if (!day || !Number.isFinite(instant)) {
+    return { phase: 'closed', ...closed, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED };
   }
-  if (day === CAMPAIGN.coldOutreachLastDayIST) {
-    return { phase: 'cold_outreach', coldOutreachAllowed: true, day };
+  if (instant < Date.parse(CAMPAIGN.launchAuthorizedAt) || instant < Date.parse(CAMPAIGN.automatedSendingAuthorizedAt)) {
+    return { phase: 'not_authorized', ...closed, reason: REASON_CODES.CAMPAIGN_NOT_AUTHORIZED, day };
+  }
+  if (day <= CAMPAIGN.coldOutreachLastDayIST) {
+    return { phase: 'cold_outreach', coldOutreachAllowed: true, inboundReplyAllowed: true, day };
   }
   if (day <= CAMPAIGN.followUpOnlyLastDayIST) {
-    return { phase: 'followup_only', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
+    return { phase: 'followup_only', ...closed, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
   }
-  return { phase: 'closed', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
+  return { phase: 'closed', ...closed, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
 }
 
 export function minutesBetween(aIso, bIso) {
@@ -395,7 +399,7 @@ export const CRM_SNAPSHOT_SQL = `SELECT COALESCE(json_group_array(json_array(ema
   submission_id, inbox_uid, classification, verified_at)), '[]') AS snapshot
   FROM (SELECT * FROM crm_lead_links ORDER BY email COLLATE NOCASE)`;
 
-async function verifiedCrmSnapshot(db, now) {
+export async function verifiedCrmSnapshot(db, now) {
   const checkpoint = await db.prepare(`SELECT snapshot_sha256 FROM crm_evidence_checkpoint
     WHERE checkpoint_id = 1 AND julianday(verified_at) <= julianday(?1)
       AND julianday(verified_at) > julianday(?1, '-24 hours')`).bind(now).first();
@@ -410,7 +414,7 @@ async function verifiedCrmSnapshot(db, now) {
   return hash === checkpoint.snapshot_sha256 ? { snapshot, hash } : null;
 }
 
-const verifiedCrmAtWrite = (snapshotParam, hashParam) => `
+export const verifiedCrmAtWrite = (snapshotParam, hashParam) => `
   AND (${CRM_SNAPSHOT_SQL}) = ${snapshotParam}
   AND EXISTS (SELECT 1 FROM crm_evidence_checkpoint c
     WHERE c.checkpoint_id = 1 AND c.snapshot_sha256 = ${hashParam}
@@ -459,7 +463,7 @@ export async function readinessCheck(db, opts) {
   }
 
   // 4. Founder authorization
-  if (p.founder_authorization_status === 'authorized' && p.founder_authorized_at) pass('founder_authorization');
+  if (p.founder_authorization_status === 'authorized' && Date.parse(p.founder_authorized_at) <= Date.parse(now)) pass('founder_authorization');
   else fail('founder_authorization', REASON_CODES.FOUNDER_AUTH_MISSING, 'founder_authorized_at');
 
   // 5. Channel verification
@@ -492,7 +496,7 @@ export async function readinessCheck(db, opts) {
   // 9. Draft
   if (p.email_draft_subject && p.email_draft_body && p.email_draft_body.trim().length > 0) pass('draft_present');
   else fail('draft_present', REASON_CODES.DRAFT_MISSING, 'email_draft_subject + email_draft_body');
-  if (p.draft_verified_at) pass('draft_verified');
+  if (Date.parse(p.draft_verified_at) <= Date.parse(now)) pass('draft_verified');
   else fail('draft_verified', REASON_CODES.DRAFT_UNVERIFIED, 'draft_verified_at');
 
   // 10. Sender identity
@@ -616,14 +620,14 @@ export async function readinessCheck(db, opts) {
 // Recheck mutable evidence at the database write boundary.
 const CURRENT_PROSPECT = `
   p.qualification_status = 'ELIGIBLE' AND p.operational_readiness_status = 'ready'
-  AND p.founder_authorization_status = 'authorized' AND p.founder_authorized_at IS NOT NULL
+  AND p.founder_authorization_status = 'authorized' AND julianday(p.founder_authorized_at) <= julianday(?1)
   AND p.business_email_norm IS NOT NULL AND p.company_domain_norm IS NOT NULL
   AND p.contact_verification_status IN ('published_verified','authorized_verified')
   AND p.contact_source_url IS NOT NULL AND p.source_verified_at IS NOT NULL
   AND length(trim(p.lawful_outreach_basis)) > 0 AND julianday(p.lawful_outreach_assessed_at) <= julianday(?1)
   AND length(trim(p.consent_evidence_ref)) > 0 AND julianday(p.consent_verified_at) <= julianday(?1)
   AND length(trim(p.email_draft_subject)) > 0 AND length(trim(p.email_draft_body)) > 0
-  AND p.draft_verified_at IS NOT NULL AND p.suppression_status = 'clear'
+  AND julianday(p.draft_verified_at) <= julianday(?1) AND p.suppression_status = 'clear'
   AND p.contact_duplicate_status = 'clear' AND p.company_duplicate_status = 'clear'
   AND p.previous_outreach_status IN ('none','contacted_no_reply')
   AND (p.next_eligible_contact_at IS NULL OR julianday(p.next_eligible_contact_at) <= julianday(?1))

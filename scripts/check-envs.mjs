@@ -11,8 +11,8 @@ const ENVS = {
 const PROD_HOSTS = ENVS.production.hosts;
 
 const errors = [];
-const read = (file) => {
-  try { return unstable_readConfig({ config: file }, { hideWarnings: true }); } catch (e) { errors.push(`${file}: cannot be read (${e.message})`); return null; }
+const read = (file, env) => {
+  try { return unstable_readConfig({ config: file, env }, { hideWarnings: true }); } catch (e) { errors.push(`${file}: cannot be read (${e.message})`); return null; }
 };
 const hostOf = (r) => (typeof r === "string" ? r : r.pattern).replace(/^https?:\/\//, "").split("/")[0].replace(/\*$/, "");
 const configs = Object.fromEntries(Object.entries(ENVS).map(([name, e]) => [name, read(e.config)]));
@@ -36,12 +36,16 @@ for (const [name, e] of Object.entries(ENVS)) {
   if (!c.observability || c.observability.enabled !== true) errors.push(`${where}: observability must stay enabled`);
   const vars = c.vars || {};
   if (vars.APP_ENV !== e.appEnv) errors.push(`${where}: expected APP_ENV ${e.appEnv}`);
-  for (const toggle of ["OUTREACH_GOVERNANCE_ENABLED", "OUTREACH_SENDING_ENABLED", "RESEND_DELIVERY_TRACKING_ENABLED"]) {
+  for (const toggle of ["OUTREACH_GOVERNANCE_ENABLED", "OUTREACH_SENDING_ENABLED", "RESEND_DELIVERY_TRACKING_ENABLED", "HOSTINGER_INBOUND_ENABLED"]) {
     if (vars[toggle] !== "false") errors.push(`${where}: ${toggle} must default to false`);
   }
-  for (const key of ["RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_SMTP_APP_PASSWORD",
+  for (const key of ["RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN",
+    "HOSTINGER_MAILBOX_RESOURCE_ID", "HOSTINGER_WEBHOOK_SECRET", "HUBSPOT_INBOX_READ_TOKEN",
     "INTERNAL_TOKEN_EMAIL_DESK", "INTERNAL_TOKEN_COMMERCIAL_DESK", "INTERNAL_TOKEN_EXEC_REPORT", "INTERNAL_TOKEN_OUTREACH_OPERATOR"]) {
     if (Object.hasOwn(vars, key)) errors.push(`${where}: ${key} must be a Worker secret`);
+  }
+  for (const key of ["HOSTINGER_AGENTIC_MAIL_API_TOKEN", "HOSTINGER_MAILBOX_RESOURCE_ID", "HOSTINGER_SMTP_APP_PASSWORD"]) {
+    if (c.secrets?.required?.includes(key)) errors.push(`${where}: ${key} is restricted to the private adapter`);
   }
   const origins = String(vars.ALLOWED_ORIGINS || "").split(",").map((origin) => origin.trim()).sort();
   const expectedOrigins = e.hosts.map((host) => "https://" + host).sort();
@@ -65,16 +69,30 @@ for (const [name, e] of Object.entries(ENVS)) {
   }
 }
 
-const adapter = read("wrangler.outreach-transport.jsonc");
+const adapterConfig = "wrangler.outreach-transport.jsonc";
+const adapters = {
+  production: { config: read(adapterConfig), name: "muffin-data-outreach-transport" },
+  development: { config: read(adapterConfig, "development"), name: "muffin-data-outreach-transport-dev" },
+  staging: { config: read(adapterConfig, "staging"), name: "muffin-data-outreach-transport-staging" },
+};
 const mailBindings = prod?.services ?? [];
 if (mailBindings.length !== 1 || mailBindings[0]?.binding !== "OUTREACH_TRANSPORT" ||
-    mailBindings[0]?.service !== adapter?.name) errors.push("only production may bind the configured outreach adapter");
-if (adapter && (!/worker[\\/]outreach-transport\.js$/.test(adapter.main || "") ||
-    adapter.compatibility_date !== prod?.compatibility_date ||
-    adapter.workers_dev !== false || adapter.preview_urls !== false || adapter.routes?.length ||
-    adapter.vars?.OUTREACH_ADAPTER_ENABLED !== "false" || adapter.observability?.enabled !== false ||
-    ["OUTREACH_TRANSPORT_KEY", "HOSTINGER_SMTP_APP_PASSWORD"].some((key) => Object.hasOwn(adapter.vars ?? {}, key)))) {
-  errors.push("outreach adapter must be private, silent, disabled and use encrypted credential bindings");
+    mailBindings[0]?.service !== adapters.production.name ||
+    mailBindings[0]?.environment || mailBindings[0]?.entrypoint) {
+  errors.push("only production may bind the default entrypoint of the production outreach adapter");
+}
+for (const [environment, { config, name }] of Object.entries(adapters)) {
+  if (!config) continue;
+  if (config.name !== name || !/worker[\\/]outreach-transport\.js$/.test(config.main || "") ||
+      config.compatibility_date !== prod?.compatibility_date || config.workers_dev !== false ||
+      config.preview_urls !== false || config.routes?.length || config.assets ||
+      config.observability?.enabled !== false || config.triggers?.crons?.length ||
+      config.vars?.OUTREACH_ADAPTER_ENV !== environment || config.vars?.OUTREACH_ADAPTER_ENABLED !== "false" ||
+      Object.keys(config.vars ?? {}).length !== 2 ||
+      ["services", "d1_databases", "send_email", "kv_namespaces", "r2_buckets"].some((key) => config[key]?.length) ||
+      (environment !== "production" && config.secrets?.required?.length)) {
+    errors.push(`${name}: adapter must be private, disabled and isolated from website and storage bindings`);
+  }
 }
 
 // Production must never be wired to a test database (e.g. added by `wrangler d1 create` without -c).

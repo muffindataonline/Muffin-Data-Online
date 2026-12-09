@@ -47,6 +47,7 @@
 		"OUTREACH_GOVERNANCE_ENABLED": "false",
 		"OUTREACH_SENDING_ENABLED": "false",
 		"RESEND_DELIVERY_TRACKING_ENABLED": "false",
+		"HOSTINGER_INBOUND_ENABLED": "false",
 		"MAIL_FROM": "Muffin Data <noreply@muffindata.online>",
 		"MAIL_TO": "hello@muffindata.online",
 		"ALLOWED_ORIGINS": "https://dev.muffindata.online"

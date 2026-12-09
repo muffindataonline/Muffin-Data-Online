@@ -35,8 +35,9 @@ if [ "$ENV_NAME" = production ]; then
     exit 1
   fi
 elif [ -n "${DRY_RUN:-}" ]; then
-  echo "DRY_RUN: would apply migrations/ to the $ENV_NAME database"
+  echo "DRY_RUN: would install and verify the consent guards, then apply migrations/ to the $ENV_NAME database"
 else
+  node scripts/ci/install-nonproduction-consent-guards.mjs "$ENV_NAME"
   echo "Applying migrations to the $ENV_NAME database (never production)…"
   W d1 migrations apply DB --remote --config "$CONFIG"
 fi

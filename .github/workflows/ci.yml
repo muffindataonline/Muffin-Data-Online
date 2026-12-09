@@ -32,10 +32,13 @@ jobs:
         run: npm run test:outreach
       - name: Local Workers and D1 tests
         run: npm run test:workers
-      - name: Bundle private SMTP adapter locally
+      - name: Bundle private Hostinger REST adapter locally
         env:
           WRANGLER_SEND_METRICS: "false"
-        run: npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --outdir .wrangler/transport-check
+        run: |
+          npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --env="" --outdir .wrangler/transport-check/production
+          npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --env development --outdir .wrangler/transport-check/development
+          npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --env staging --outdir .wrangler/transport-check/staging
       - name: Build (SSR + prerender)
         run: npm run build
       - name: Website and environment tests on the built site
