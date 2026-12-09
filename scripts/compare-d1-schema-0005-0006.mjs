@@ -12,6 +12,43 @@ function sqlTokens(sql) {
     .map((token) => /^\w/.test(token) ? token.toLowerCase() : token) ?? null;
 }
 
+export const additiveConsentColumns = ["consent_evidence_ref", "consent_verified_at"];
+
+export function prospectDeclarations(sql) {
+  const tokens = sqlTokens(sql);
+  if (tokens?.slice(0, 4).join(" ") !== "create table prospect_queue (" || tokens.at(-1) !== ")") {
+    throw new Error("Unexpected prospect_queue definition");
+  }
+  const declarations = [[]];
+  let nesting = 0;
+  for (const token of tokens.slice(4, -1)) {
+    if (token === "(") nesting++;
+    if (token === ")") nesting--;
+    if (token === "," && nesting === 0) declarations.push([]);
+    else declarations.at(-1).push(token);
+  }
+  return declarations;
+}
+
+function comparableTokens(row) {
+  if (row.type !== "table" || row.name !== "prospect_queue") return sqlTokens(row.sql);
+  const declarations = prospectDeclarations(row.sql);
+  // ALTER TABLE appends these two nullable columns. Preserve all other declaration order
+  // and compare the full definitions of the appended columns, including any constraints.
+  return [
+    ...declarations.filter(([name]) => !additiveConsentColumns.includes(name)),
+    ...additiveConsentColumns.flatMap((name) => declarations.filter(([column]) => column === name)),
+  ];
+}
+
+export function readSchemaCapture(path) {
+  const capture = JSON.parse(readFileSync(path, "utf8"));
+  const rows = Array.isArray(capture) && capture.length === 1 && Array.isArray(capture[0].results)
+    ? capture[0].results : (capture.results ?? capture);
+  if (!Array.isArray(rows)) throw new Error("Expected a row array or Wrangler JSON for the single schema query");
+  return rows;
+}
+
 export function canonicalSchema() {
   const db = new DatabaseSync(":memory:");
   try {
@@ -39,7 +76,7 @@ export function compareSchema(expected, actual) {
     different: expected.flatMap((row) => {
       const deployed = live.get(key(row));
       if (!deployed || (row.tbl_name === deployed.tbl_name &&
-        JSON.stringify(sqlTokens(row.sql)) === JSON.stringify(sqlTokens(deployed.sql)))) return [];
+        JSON.stringify(comparableTokens(row)) === JSON.stringify(comparableTokens(deployed)))) return [];
       return [{ expected: row, actual: deployed }];
     }),
   };
@@ -47,11 +84,7 @@ export function compareSchema(expected, actual) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length !== 3) throw new Error("Usage: node scripts/compare-d1-schema-0005-0006.mjs <schema.json>");
-  const capture = JSON.parse(readFileSync(process.argv[2], "utf8"));
-  const rows = Array.isArray(capture) && capture.length === 1 && Array.isArray(capture[0].results)
-    ? capture[0].results : (capture.results ?? capture);
-  if (!Array.isArray(rows)) throw new Error("Expected a row array or Wrangler JSON for the single schema query");
-  const comparison = compareSchema(canonicalSchema(), rows);
+  const comparison = compareSchema(canonicalSchema(), readSchemaCapture(process.argv[2]));
   console.log(JSON.stringify(comparison, null, 2));
   if (Object.values(comparison).some((items) => items.length)) process.exitCode = 1;
 }

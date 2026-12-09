@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { canonicalSchema, compareSchema, schemaQuery } from "../scripts/compare-d1-schema-0005-0006.mjs";
+import { planGovernanceRepair } from "../repairs/plan-governance-schema-repair.mjs";
 import { createRequire } from "node:module";
 import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -656,7 +657,7 @@ test("signed Resend events are idempotent and join to separate acknowledgement a
   assert.equal(await db.prepare("SELECT count(*) AS total FROM email_suppressions").first("total"), 0);
 });
 
-test("an isolated synthetic backup preserves the 0006 baseline and its append-only audit evidence", async () => {
+test("complete repair and pending migrations on the production-shaped 0006 baseline", async (t) => {
   // Construct a synthetic baseline export without touching any account or file backup.
   const baseline = (await Promise.all(baseMigrations.map((name) => readSql("migrations/" + name)))).join("\n");
   await applySql(baseline + "\nINSERT INTO submissions (id, kind, email, payload) VALUES ('synthetic-baseline','contact','example@example.test','{}');", restore);
@@ -670,7 +671,14 @@ test("an isolated synthetic backup preserves the 0006 baseline and its append-on
   const countBefore = await baselineCounts();
   const migrationHistory = () => restore.prepare("SELECT id, name FROM d1_migrations ORDER BY id").all().then(({ results }) => results);
   const historyBefore = await migrationHistory();
-  await applyMigration(governanceMigration, restore);
+  const legacyGovernance = (await readSql("migrations/" + governanceMigration))
+    .replace(/^\s*consent_evidence_ref\s+TEXT,\r?\n/gm, "")
+    .replace(/^\s*consent_verified_at\s+TEXT,\r?\n/gm, "")
+    .replaceAll("NOT IN ('published_verified','authorized_verified')", "<> 'published_verified'")
+    .replaceAll(" OR NEW.founder_authorized_at IS NULL", "")
+    .replace("BEFORE UPDATE ON prospect_queue", "BEFORE UPDATE OF qualification_status ON prospect_queue");
+  await applySql(legacyGovernance, restore);
+  await restore.prepare("INSERT INTO d1_migrations(name) VALUES (?1)").bind(governanceMigration).run();
   assert.equal(await restore.prepare("SELECT gate_id FROM outreach_send_gate").first("gate_id"), 1);
   await applyMigration(deliveryMigration, restore);
   await restore.prepare(`INSERT INTO outreach_audit_log (audit_id,actor,action,outcome)
@@ -691,23 +699,80 @@ test("an isolated synthetic backup preserves the 0006 baseline and its append-on
   const allCountsThrough0006 = () => Promise.all(
     expectedSchema.filter(({ type }) => type === "table").map(({ name }) =>
       restore.prepare(`SELECT count(*) AS total FROM "${name}"`).first("total")));
-  const originalCounts = await allCountsThrough0006();
-  const repair = await readSql("repairs/0006_transactional_email_events_provider_index.sql");
-  // Model production's reported drift in the isolated synthetic database only.
   await restore.prepare("DROP INDEX idx_transactional_email_events_provider").run();
-  assert.deepEqual(compareSchema(expectedSchema, await actualSchema()), {
-    missing: [indexDefinition], extra: [], different: [],
+  const reviewedTime = "2025-01-01T09:00:00Z";
+  const createProspect = (id, verification, founderTime, consentFields = null) => restore.prepare(`INSERT INTO prospect_queue
+    (prospect_id,company_name,company_domain_norm,prospect_category,business_email_norm,contact_source_url,source_verified_at,
+     contact_verification_status,company_duplicate_status,contact_duplicate_status,suppression_status,previous_outreach_status,
+     lawful_outreach_basis,lawful_outreach_assessed_at,email_draft_subject,email_draft_body,draft_verified_at,
+     founder_authorization_status,founder_authorized_at,operational_readiness_status,qualification_status
+     ${consentFields ? ",consent_evidence_ref,consent_verified_at" : ""})
+    VALUES (?1,'Synthetic company','example.test','frontier_ai_lab',?2,'https://example.test',?3,?4,'clear','clear','clear','none',
+      'affirmative consent',?3,'Synthetic subject','Synthetic content',?3,'authorized',?5,'ready','ELIGIBLE'
+      ${consentFields ? ",?6,?7" : ""})`)
+    .bind(id, `${id}@example.test`, reviewedTime, verification, founderTime, ...(consentFields ?? [])).run();
+  await createProspect("synthetic-legacy", "published_verified", null);
+  await restore.prepare(`INSERT INTO email_suppressions(suppression_id,email_norm,scope,suppression_key,reason,source)
+    VALUES ('synthetic-held','hold@example.test','email','hold@example.test','explicit_opt_out','manual')`).run();
+  const originalCounts = await allCountsThrough0006();
+  const observed = await actualSchema();
+  const drift = compareSchema(expectedSchema, observed);
+  assert.equal(observed.length, 41);
+  assert.deepEqual(drift.missing, [indexDefinition]);
+  assert.deepEqual(drift.extra, []);
+  assert.deepEqual(drift.different.map(({ expected }) => expected.name), [
+    "prospect_queue", "trg_prospect_eligible_gate_insert", "trg_prospect_eligible_gate_update",
+  ]);
+  const plan = planGovernanceRepair(observed);
+  assert.equal(plan.statements.length, 9);
+  assert.deepEqual((await restore.prepare(plan.reviewSql).all()).results, [{ prospect_id: "synthetic-legacy" }]);
+  let repairedSchema;
+  await t.test("validate atomic repair, partial application, canonical match and replay", async () => {
+    await assert.rejects(restore.batch([...plan.statements.map((sql) => restore.prepare(sql)),
+      restore.prepare("UPDATE outreach_audit_log SET action = 'must not change'")]), /append_only/);
+    assert.deepEqual(await actualSchema(), observed);
+    await restore.prepare(plan.statements[0]).run();
+    const remaining = planGovernanceRepair(await actualSchema());
+    assert.equal(remaining.statements.length, 8);
+    await restore.batch(remaining.statements.map((sql) => restore.prepare(sql)));
+    repairedSchema = await actualSchema();
+    const separate = compareSchema(expectedSchema, repairedSchema);
+    assert.deepEqual(separate.missing, []);
+    assert.deepEqual(separate.different, []);
+    assert.deepEqual(separate.extra.map(({ name }) => name), plan.supplementalTriggers);
+    assert.equal(planGovernanceRepair(repairedSchema).statements.length, 0);
+    assert.deepEqual(await allCountsThrough0006(), originalCounts);
+    assert.deepEqual(await migrationHistory(), historyThrough0006);
   });
-  await applySql(repair, restore);
-  const repairedSchema = await actualSchema();
-  assert.deepEqual(compareSchema(expectedSchema, repairedSchema), { missing: [], extra: [], different: [] });
   const { results: keys } = await restore.prepare(`SELECT name FROM pragma_index_xinfo(?1)
     WHERE key = 1 ORDER BY seqno`).bind(providerIndex).all();
   assert.deepEqual(keys.map(({ name }) => name), ["provider_id", "occurred_at"]);
-  await applySql(repair, restore);
-  assert.deepEqual(await actualSchema(), repairedSchema);
-  assert.deepEqual(await allCountsThrough0006(), originalCounts);
-  assert.deepEqual(await migrationHistory(), historyThrough0006);
+  await t.test("enforce consent and authorization on inserts and every eligible update", async () => {
+    const evidence = ["synthetic-consent", reviewedTime];
+    for (const [id, founder, consent] of [
+      ["missing-consent", reviewedTime, [null, null]],
+      ["blank-consent", reviewedTime, [" \t\n", reviewedTime]],
+      ["invalid-consent-time", reviewedTime, ["synthetic", "now"]],
+      ["missing-founder-time", null, evidence],
+      ["future-founder-time", "2099-01-01T00:00:00Z", evidence],
+    ]) await assert.rejects(createProspect(id, "published_verified", founder, consent), /eligible_gate_/);
+    await createProspect("synthetic-published", "published_verified", reviewedTime, evidence);
+    await createProspect("synthetic-authorized", "authorized_verified", reviewedTime, evidence);
+    for (const field of ["contact_source_url", "consent_evidence_ref", "founder_authorized_at"]) {
+      await assert.rejects(restore.prepare(`UPDATE prospect_queue SET ${field} = NULL
+        WHERE prospect_id = 'synthetic-authorized'`).run(), /eligible_gate_/);
+    }
+    const review = planGovernanceRepair(repairedSchema).reviewSql;
+    assert.deepEqual((await restore.prepare(review).all()).results, [{ prospect_id: "synthetic-legacy" }]);
+    await assert.rejects(restore.prepare("UPDATE email_suppressions SET status = 'released' WHERE suppression_id = 'synthetic-held'").run(), /documented_authorization/);
+    await assert.rejects(restore.prepare(`INSERT INTO outreach_ledger
+      (outreach_id,prospect_id,idempotency_key,sending_workflow,state,reservation_at,reservation_expires_at)
+      VALUES ('synthetic-orphan','missing','synthetic-orphan','muffin-data-email-desk','reserved',?1,?1)`).bind(reviewedTime).run(), /FOREIGN KEY/);
+    await restore.prepare(`INSERT INTO outreach_ledger
+      (outreach_id,prospect_id,idempotency_key,sending_workflow,state,reservation_at,reservation_expires_at)
+      VALUES ('synthetic-gate','synthetic-published','synthetic-key','muffin-data-email-desk','reserved',?1,?1)`).bind(reviewedTime).run();
+    assert.equal(await restore.prepare("SELECT last_outreach_id FROM outreach_send_gate").first("last_outreach_id"), "synthetic-gate");
+  });
   const ddlBefore = await schemaThrough0006();
   await applyMigration(hostingerMigration, restore);
   await applyMigration(replyMigration, restore);
