@@ -8,6 +8,7 @@ const roles = ["EMAIL_DESK", "COMMERCIAL_DESK", "EXEC_REPORT"];
 const paths = new Set([
   "/outreach/status", "/outreach/readiness-check", "/outreach/reserve", "/outreach/dispatch",
   "/suppressions/screen", "/suppressions/import",
+  "/mail/reply/reserve", "/mail/reply/dispatch",
 ]);
 
 function decodeBase64Url(value) {
