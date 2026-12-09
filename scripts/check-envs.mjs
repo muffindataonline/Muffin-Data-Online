@@ -24,7 +24,7 @@ for (const [name, e] of Object.entries(ENVS)) {
   if (!c) continue;
   const where = `${e.config} (${name})`;
   if (c.name !== e.worker) errors.push(`${where}: Worker name is "${c.name}", expected "${e.worker}"`);
-  const entry = name === "production" ? "production.js" : "index.js";
+  const entry = name === "development" ? "index.js" : "production.js";
   const main = c.main?.replaceAll("\\", "/");
   if (main !== `worker/${entry}` && !main?.endsWith(`/worker/${entry}`)) errors.push(`${where}: main must be worker/${entry}`);
   const a = c.assets || {};
@@ -72,18 +72,22 @@ for (const [name, e] of Object.entries(ENVS)) {
   }
 }
 
-const scheduler = read("wrangler.outreach-scheduler.jsonc");
-const [dispatchBinding] = scheduler?.services ?? [];
-if (!scheduler || scheduler.name !== "muffin-data-outreach-scheduler" ||
-    !/worker[\\/]outreach-scheduler\.js$/.test(scheduler.main || "") || scheduler.workers_dev !== false ||
-    scheduler.preview_urls !== false || scheduler.routes?.length || scheduler.assets || scheduler.triggers?.crons?.length ||
-    scheduler.vars?.PRIVATE_DISPATCH_ENABLED !== "false" || Object.keys(scheduler.vars ?? {}).length !== 1 ||
-    prod?.vars?.PRIVATE_DISPATCH_ENABLED !== "false" || prod?.vars?.PRIVATE_DISPATCH_MODE !== "disabled" ||
-    scheduler.services?.length !== 1 ||
-    dispatchBinding?.binding !== "GOVERNANCE_DISPATCH" || dispatchBinding?.service !== "muffin-data" ||
-    dispatchBinding?.entrypoint !== "PrivateDispatch" || dispatchBinding?.environment ||
-    ["d1_databases", "send_email", "kv_namespaces", "r2_buckets"].some((key) => scheduler[key]?.length)) {
-  errors.push("outreach scheduler must stay private and disabled with only the named governance binding and no cron");
+for (const environment of ["production", "staging"]) {
+  const suffix = environment === "staging" ? "-staging" : "";
+  const scheduler = read("wrangler.outreach-scheduler.jsonc", suffix ? "staging" : undefined);
+  const [dispatchBinding] = scheduler?.services ?? [];
+  const site = configs[environment];
+  if (!scheduler || scheduler.name !== `muffin-data-outreach-scheduler${suffix}` ||
+      !/worker[\\/]outreach-scheduler\.js$/.test(scheduler.main || "") || scheduler.workers_dev !== false ||
+      scheduler.preview_urls !== false || scheduler.routes?.length || scheduler.assets || scheduler.triggers?.crons?.length ||
+      scheduler.vars?.PRIVATE_DISPATCH_ENABLED !== "false" || Object.keys(scheduler.vars ?? {}).length !== 1 ||
+      site?.vars?.PRIVATE_DISPATCH_ENABLED !== "false" || site?.vars?.PRIVATE_DISPATCH_MODE !== "disabled" ||
+      scheduler.services?.length !== 1 || dispatchBinding?.binding !== "GOVERNANCE_DISPATCH" ||
+      dispatchBinding?.service !== `muffin-data${suffix}` || dispatchBinding?.entrypoint !== "PrivateDispatch" ||
+      dispatchBinding?.environment ||
+      ["d1_databases", "send_email", "kv_namespaces", "r2_buckets"].some((key) => scheduler[key]?.length)) {
+    errors.push(`${environment}: outreach scheduler must stay private and disabled with only its own named governance binding and no cron`);
+  }
 }
 
 const adapterConfig = "wrangler.outreach-transport.jsonc";

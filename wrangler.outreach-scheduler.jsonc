@@ -9,5 +9,17 @@
   "services": [
     { "binding": "GOVERNANCE_DISPATCH", "service": "muffin-data", "entrypoint": "PrivateDispatch" }
   ],
-  "triggers": { "crons": [] }
+  "triggers": { "crons": [] },
+  "env": {
+    "staging": {
+      "name": "muffin-data-outreach-scheduler-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": { "PRIVATE_DISPATCH_ENABLED": "false" },
+      "services": [
+        { "binding": "GOVERNANCE_DISPATCH", "service": "muffin-data-staging", "entrypoint": "PrivateDispatch" }
+      ],
+      "triggers": { "crons": [] }
+    }
+  }
 }

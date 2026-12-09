@@ -40,6 +40,7 @@ jobs:
           npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --env development --outdir .wrangler/transport-check/development
           npx --no-install wrangler deploy --dry-run --config wrangler.outreach-transport.jsonc --env staging --outdir .wrangler/transport-check/staging
           npx --no-install wrangler deploy --dry-run --config wrangler.outreach-scheduler.jsonc --outdir .wrangler/scheduler-check
+          npx --no-install wrangler deploy --dry-run --config wrangler.outreach-scheduler.jsonc --env staging --outdir .wrangler/staging-scheduler-check
       - name: Build (SSR + prerender)
         run: npm run build
       - name: Website and environment tests on the built site

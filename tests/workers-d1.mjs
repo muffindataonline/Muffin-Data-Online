@@ -654,6 +654,51 @@ test('workerd can invoke the named private dispatch RPC without an HTTP route or
   }
 });
 
+test('staging scheduler reaches only the staging RPC and never calls its mock transport', async () => {
+  const bundle = await build({ absWorkingDir: cwd, stdin: { resolveDir: cwd, contents: `
+    import scheduler from './worker/outreach-scheduler.js';
+    export default { async fetch(request, env) {
+      if (new URL(request.url).pathname === '/http') return scheduler.fetch();
+      let result = 'not_called';
+      await scheduler.scheduled(null, { PRIVATE_DISPATCH_ENABLED: env.PRIVATE_DISPATCH_ENABLED,
+        PRIVATE_DISPATCH_KEY: env.TEST_KEY, GOVERNANCE_DISPATCH: { async run(key) {
+          result = await env.GOVERNANCE_DISPATCH.run(key);
+          return result;
+        } } });
+      return Response.json(result);
+    } };` }, bundle: true, format: 'esm', write: false });
+  const governanceBundle = await build({ absWorkingDir: cwd, entryPoints: ['worker/private-dispatch.js'],
+    bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
+  let transportCalls = 0;
+  const workers = [
+    ...['false', 'true'].map(active => ({
+      name: `muffin-data-outreach-scheduler-staging-${active}`,
+      modules: true, compatibilityDate: '2025-09-01', script: bundle.outputFiles[0].text,
+      bindings: { TEST_KEY: privateKey, PRIVATE_DISPATCH_ENABLED: active },
+      serviceBindings: { GOVERNANCE_DISPATCH: { name: 'muffin-data-staging', entrypoint: 'PrivateDispatch' } },
+    })),
+    { name: 'muffin-data-staging', modules: true, compatibilityDate: '2025-09-01',
+      script: governanceBundle.outputFiles[0].text,
+      bindings: { APP_ENV: 'staging', PRIVATE_DISPATCH_KEY: privateKey, PRIVATE_DISPATCH_ENABLED: 'true',
+        PRIVATE_DISPATCH_MODE: 'commercial', OUTREACH_GOVERNANCE_ENABLED: 'true', OUTREACH_SENDING_ENABLED: 'true',
+        HOSTINGER_INBOUND_ENABLED: 'true', OUTREACH_TRANSPORT_KEY: transportProof },
+      d1Databases: { DB: 'synthetic-staging-dispatch-db' },
+      serviceBindings: { OUTREACH_TRANSPORT: () => { transportCalls++; return new Response(null, { status: 502 }); } },
+    },
+  ];
+  const stagingRuntime = new Miniflare(convertV4MiniflareOptions({ workers }));
+  try {
+    const disabled = await stagingRuntime.getWorker('muffin-data-outreach-scheduler-staging-false');
+    const misconfigured = await stagingRuntime.getWorker('muffin-data-outreach-scheduler-staging-true');
+    assert.equal((await disabled.fetch('https://synthetic.example.test/http')).status, 404);
+    assert.equal(await (await disabled.fetch('https://synthetic.example.test/probe')).json(), 'not_called');
+    assert.equal(await (await misconfigured.fetch('https://synthetic.example.test/probe')).json(), 'disabled');
+    assert.equal(transportCalls, 0);
+  } finally {
+    await stagingRuntime.dispose();
+  }
+});
+
 test('Private scheduler prioritizes an inbound reply and never retries ambiguous provider acceptance', async () => {
   const replyId = await approveReply();
   const draft = await prepareColdDraft();
