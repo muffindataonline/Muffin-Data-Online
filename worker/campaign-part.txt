@@ -1,0 +1,18 @@
+export function campaignPhase(nowIso) {
+  const day = istDate(nowIso);
+  const instant = new Date(nowIso);
+  if (Number.isNaN(instant.getTime())) {
+    return { phase: 'closed', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED };
+  }
+  if (instant < new Date(CAMPAIGN.automatedSendingAuthorizedAt)) {
+    return { phase: 'not_authorized', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_NOT_AUTHORIZED, day };
+  }
+  if (!day) return { phase: 'closed', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED };
+  if (day <= CAMPAIGN.coldOutreachLastDayIST) {
+    return { phase: 'cold_outreach', coldOutreachAllowed: true, day };
+  }
+  if (day <= CAMPAIGN.followUpOnlyLastDayIST) {
+    return { phase: 'followup_only', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
+  }
+  return { phase: 'closed', coldOutreachAllowed: false, reason: REASON_CODES.CAMPAIGN_WINDOW_CLOSED, day };
+}

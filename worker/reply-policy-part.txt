@@ -1,0 +1,18 @@
+const SIGNATURE = `Best regards,
+Kush Soni
+Founder & Managing Director
+Muffin Data
+https://muffindata.online`;
+
+function validMeetingReply(subject, text) {
+  if (typeof subject !== "string" || typeof text !== "string") return false;
+  const subjectText = subject.toLowerCase();
+  const bodyText = text.toLowerCase();
+  const asksMeeting = /founder[ -]led|founder meeting|meeting with kush|introductory (call|meeting)|founder call/.test(subjectText)
+    || /founder[ -]led|founder meeting|meeting with kush|introductory (call|meeting)|founder call/.test(bodyText);
+  const asksSchedule = /preferred (date|time)|date,? (time|timezone|time zone)|time ?zone|timezone/.test(bodyText);
+  const hasOptOut = /stop|opt[ -]?out|unsubscribe|do not (contact|email)/.test(bodyText);
+  const hasSignature = text.includes(SIGNATURE);
+  const disallowed = /\b(buyer|supplier|counterparty|dataset|datasets|price|pricing|offer|negotiate|negotiation|introduce|introduction|calendar invitation|commitment)\b/i.test(text);
+  return asksMeeting && asksSchedule && hasOptOut && hasSignature && !disallowed;
+}

@@ -1,0 +1,18 @@
+CREATE TRIGGER IF NOT EXISTS hostinger_reply_update_send_gate
+AFTER UPDATE OF state ON hostinger_thread_replies
+WHEN NEW.state IN ('reserved','sending','accepted','reconciled_sent') AND OLD.state <> NEW.state
+BEGIN
+  UPDATE outreach_send_gate
+     SET last_send_at = max(coalesce(last_send_at, NEW.updated_at), NEW.updated_at),
+         last_outreach_id = NEW.reply_id, updated_at = NEW.updated_at
+   WHERE gate_id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS hostinger_reply_clear_send_gate
+AFTER UPDATE OF state ON hostinger_thread_replies
+WHEN NEW.state = 'reconciled_not_sent' AND OLD.state <> NEW.state
+BEGIN
+  UPDATE outreach_send_gate
+     SET last_send_at = NULL, last_outreach_id = NULL, updated_at = NEW.updated_at
+   WHERE gate_id = 1 AND last_outreach_id = NEW.reply_id;
+END;
