@@ -22,6 +22,23 @@ const GENUINE_ENQUIRY = `EXISTS (
 const freshApproval = `julianday(r.approved_at) BETWEEN julianday(?1, '-1 day') AND julianday(?1)`;
 const opaque = (value) => typeof value === "string" && /^[a-z0-9_.:-]{8,128}$/i.test(value);
 const SIGNATURE = "Best regards,\nKush Soni\nFounder & Managing Director\nMuffin Data\nhttps://muffindata.online";
+// Reply IDs are immutable in D1. This scope survives flag changes and cannot enter the commercial queue.
+const TEST_REPLY_PREFIX = "reply_test_";
+const TEST_REPLY_TEXT = "This is the requested Muffin Data internal gateway test reply.";
+
+export function internalReplyTarget(env) {
+  const recipient = normalizeEmail(env.PRIVATE_DISPATCH_TEST_RECIPIENT);
+  const digest = env.PRIVATE_DISPATCH_TEST_MESSAGE_DIGEST;
+  return env.APP_ENV === "production" && env.PRIVATE_DISPATCH_MODE === "internal_test" &&
+    env.OUTREACH_SENDING_ENABLED === "false" &&
+    recipient && validContentHash(digest) ? { recipient, digest } : null;
+}
+
+function replyEligibility(testTarget, recipientParam, digestParam) {
+  return testTarget
+    ? `r.recipient = ${recipientParam} AND r.message_digest = ${digestParam}`
+    : GENUINE_ENQUIRY;
+}
 
 export function validMeetingDraft(subject, text) {
   if (typeof subject !== "string" || typeof text !== "string") return false;
@@ -35,10 +52,11 @@ export function validMeetingDraft(subject, text) {
     !/\b(?:buyers?|suppliers?|counterpart(?:y|ies)|datasets?|prices?|pricing|offers?|negotiat(?:e|ion)|introduce|introduction|calendar invitations?|commitments?)\b/i.test(content);
 }
 
-async function hasReviewedMeetingDraft(db, id, state) {
+async function hasReviewedReply(db, id, state, testTarget) {
+  if (id.startsWith(TEST_REPLY_PREFIX) !== !!testTarget) return false;
   const draft = await db.prepare("SELECT subject, body FROM hostinger_thread_replies WHERE reply_id = ?1 AND state = ?2")
     .bind(id, state).first();
-  return !!draft && validMeetingDraft(draft.subject, draft.body);
+  return !!draft && (testTarget ? draft.body === TEST_REPLY_TEXT : validMeetingDraft(draft.subject, draft.body));
 }
 
 export async function retrieveReplyThread(db, env, messageDigest) {
@@ -54,14 +72,21 @@ export async function retrieveReplyThread(db, env, messageDigest) {
 }
 
 export async function approveThreadReply(db, env, input, now) {
+  const testing = input.purpose === "internal_test";
+  const target = testing ? internalReplyTarget(env) : null;
   if (!validContentHash(input.source_content_hash) || !opaque(input.consent_ref) || !opaque(input.lawful_basis_ref) ||
-      !campaignPhase(now).inboundReplyAllowed || !validMeetingDraft(input.subject, input.text)) return null;
+      !campaignPhase(now).inboundReplyAllowed || (testing
+        ? !target || input.message_digest !== target.digest
+        : input.purpose !== undefined || !validMeetingDraft(input.subject, input.text))) return null;
   const original = await retrieveReplyThread(db, env, input.message_digest);
   if (!original || original.answered || original.contentHash !== input.source_content_hash) return null;
-  const crm = await verifiedCrmSnapshot(db, now);
-  if (!crm || await checkInboxCrmLink(db, env, input.message_digest) !== "link_verified") return null;
-  const id = newId("reply");
-  if (!validCommercialMessage({ outreach_id: id, to: original.recipient, subject: input.subject, text: input.text })) return null;
+  const crm = testing ? null : await verifiedCrmSnapshot(db, now);
+  if (testing ? original.recipient !== target.recipient
+    : !crm || await checkInboxCrmLink(db, env, input.message_digest) !== "link_verified") return null;
+  const id = newId(testing ? "reply_test" : "reply");
+  const subject = testing ? "Re: " + original.subject.replace(/^Re:\s*/i, "") : input.subject;
+  const text = testing ? TEST_REPLY_TEXT : input.text;
+  if (!validCommercialMessage({ outreach_id: id, to: original.recipient, subject, text })) return null;
 
   return db.prepare(`INSERT INTO hostinger_thread_replies
     (reply_id, message_digest, inbox_uid, source_message_id, source_content_hash, recipient,
@@ -69,39 +94,42 @@ export async function approveThreadReply(db, env, input, now) {
     SELECT ?2, r.message_digest, r.inbox_uid, ?3, ?4, r.recipient, ?5, ?6, ?7, ?8, ?1, 'approved', ?1
     FROM (SELECT message_digest, inbox_uid, sender_email AS recipient, received_at
       FROM hostinger_inbox_messages WHERE message_digest = ?9 AND inbox_uid = ?10 AND sender_email = ?11) r
-    WHERE julianday(r.received_at) <= julianday(?1) AND ${CLEAR_SUPPRESSIONS} AND ${GENUINE_ENQUIRY}
-      ${verifiedCrmAtWrite("?12", "?13")}
+    WHERE julianday(r.received_at) <= julianday(?1) AND ${CLEAR_SUPPRESSIONS} AND ${replyEligibility(target, "?11", "?9")}
+      ${testing ? "" : verifiedCrmAtWrite("?12", "?13")}
     ON CONFLICT DO NOTHING RETURNING reply_id, state`)
-    .bind(now, id, original.messageId, original.contentHash, input.subject, input.text, input.consent_ref,
-      input.lawful_basis_ref, input.message_digest, original.uid, original.recipient, crm.snapshot, crm.hash).first();
+    .bind(now, id, original.messageId, original.contentHash, subject, text, input.consent_ref,
+      input.lawful_basis_ref, input.message_digest, original.uid, original.recipient,
+      ...(testing ? [] : [crm.snapshot, crm.hash])).first();
 }
 
-export async function reserveThreadReply(db, id, now) {
-  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedMeetingDraft(db, id, "approved")) return null;
-  const crm = await verifiedCrmSnapshot(db, now);
-  if (!crm) return null;
+export async function reserveThreadReply(db, id, now, target = null) {
+  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedReply(db, id, "approved", target)) return null;
+  const crm = target ? null : await verifiedCrmSnapshot(db, now);
+  if (!target && !crm) return null;
   const cutoff = new Date(Date.parse(now) - CAMPAIGN.minIntervalMinutes * 60000).toISOString();
   const expires = new Date(Date.parse(now) + CAMPAIGN.reservationTtlMinutes * 60000).toISOString();
   return db.prepare(`UPDATE hostinger_thread_replies AS r SET state = 'reserved', updated_at = ?1, expires_at = ?2
     WHERE reply_id = ?3 AND state = 'approved' AND ${freshApproval} AND ${CLEAR_SUPPRESSIONS} AND ${SOURCE_CURRENT}
-      AND ${GENUINE_ENQUIRY} ${verifiedCrmAtWrite("?5", "?6")}
+      AND ${replyEligibility(target, "?5", "?6")} ${target ? "" : verifiedCrmAtWrite("?5", "?6")}
       AND EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id = 1 AND (last_send_at IS NULL OR last_send_at <= ?4))
       AND NOT EXISTS (SELECT 1 FROM outreach_ledger WHERE state NOT IN ('reconciled_sent','reconciled_not_sent'))
       AND NOT EXISTS (SELECT 1 FROM hostinger_thread_replies WHERE state IN ${LIVE_STATES})
-    RETURNING reply_id, state, expires_at`).bind(now, expires, id, cutoff, crm.snapshot, crm.hash).first();
+    RETURNING reply_id, state, expires_at`).bind(now, expires, id, cutoff,
+      ...(target ? [target.recipient, target.digest] : [crm.snapshot, crm.hash])).first();
 }
 
 export async function dispatchThreadReply(db, env, id, now) {
-  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedMeetingDraft(db, id, "reserved")) return null;
-  const crm = await verifiedCrmSnapshot(db, now);
-  if (!crm) return null;
+  const target = internalReplyTarget(env);
+  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedReply(db, id, "reserved", target)) return null;
+  const crm = target ? null : await verifiedCrmSnapshot(db, now);
+  if (!target && !crm) return null;
   const claim = await db.prepare(`UPDATE hostinger_thread_replies AS r SET state = 'sending', updated_at = ?1
     WHERE reply_id = ?2 AND state = 'reserved' AND updated_at <= ?1 AND expires_at > ?1
       AND ${freshApproval} AND ${CLEAR_SUPPRESSIONS} AND ${SOURCE_CURRENT}
-      AND ${GENUINE_ENQUIRY} ${verifiedCrmAtWrite("?3", "?4")}
+      AND ${replyEligibility(target, "?3", "?4")} ${target ? "" : verifiedCrmAtWrite("?3", "?4")}
       AND EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id = 1 AND last_outreach_id = ?2)
     RETURNING recipient, subject, body, inbox_uid, source_message_id, source_content_hash`)
-    .bind(now, id, crm.snapshot, crm.hash).first();
+    .bind(now, id, ...(target ? [target.recipient, target.digest] : [crm.snapshot, crm.hash])).first();
   if (!claim) return null;
   const message = {
     outreach_id: id, to: claim.recipient, subject: claim.subject, text: claim.body,

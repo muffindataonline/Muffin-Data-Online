@@ -99,7 +99,9 @@ before(async () => {
                 GOVERNANCE_DISPATCH: { async run(key) {
                   result = await runApprovedDispatch({ ...env, PRIVATE_DISPATCH_ENABLED: options.governanceDisabled ? 'false' : 'true',
                     APP_ENV: options.env ?? env.APP_ENV, PRIVATE_DISPATCH_MODE: options.mode ?? 'commercial',
-                    PRIVATE_DISPATCH_TEST_RECIPIENT: options.recipient }, key, dispatchOutreach, () => options.now ?? '${clock}');
+                    OUTREACH_SENDING_ENABLED: options.sending ?? env.OUTREACH_SENDING_ENABLED,
+                    PRIVATE_DISPATCH_TEST_RECIPIENT: options.recipient,
+                    PRIVATE_DISPATCH_TEST_MESSAGE_DIGEST: options.digest }, key, dispatchOutreach, () => options.now ?? '${clock}');
                   return 'tested';
                 } } });
               return Response.json({ result });
@@ -113,7 +115,12 @@ before(async () => {
               return adapter.fetch(new Request('https://outreach-transport.internal/send', request), env);
             }
             if (request.headers.get('x-test-governance-core') === '1' && path.startsWith('/internal/')) {
-              return handleInternalRequest(request, env, () => '${clock}');
+              const testEnv = request.headers.has('x-test-internal-digest') ? {
+                ...env, OUTREACH_SENDING_ENABLED: 'false', PRIVATE_DISPATCH_MODE: 'internal_test',
+                PRIVATE_DISPATCH_TEST_RECIPIENT: 'sender@example.test',
+                PRIVATE_DISPATCH_TEST_MESSAGE_DIGEST: request.headers.get('x-test-internal-digest'),
+              } : env;
+              return handleInternalRequest(request, testEnv, () => '${clock}');
             }
             if (env.DB && path.startsWith('/api/submissions/') && request.headers.has('x-test-db-down')) {
               return worker.fetch(request, { ...env, DB: undefined });
@@ -623,10 +630,42 @@ test('Private scheduler rejects public HTTP, a wrong principal, disabled flags a
   assert.equal(await schedulerRequest({ env: 'staging' }), 'disabled');
   assert.equal(await schedulerRequest({ mode: 'unrecognized' }), 'disabled');
   assert.equal(await schedulerRequest({ mode: 'internal_test' }), 'disabled');
-  assert.equal(await schedulerRequest({ mode: 'internal_test', recipient: 'internal@example.test' }), 'idle');
+  assert.equal(await schedulerRequest({ mode: 'internal_test', recipient: 'internal@example.test' }), 'disabled');
   assert.equal(await schedulerRequest({ now: '2026-12-31T18:30:00.000Z' }), 'closed');
   assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies').first('state'), 'approved');
   assert.equal(dispatches.length, 0);
+});
+
+test('Internal-test mode approves and sends one pinned reply without a commercial CRM classification', async () => {
+  await captureInbox();
+  const recipient = 'sender@example.test';
+  const testMode = { mode: 'internal_test', recipient, digest: stagedReply.message_digest, sending: 'false' };
+  const approve = (token, digest) => runtime.dispatchFetch(origin + '/internal/mail/reply/approve', {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json',
+      'x-test-governance-core': '1', 'x-test-internal-digest': digest },
+    body: JSON.stringify({ ...stagedReply, purpose: 'internal_test' }),
+  });
+  assert.equal((await approve(emailToken, testMode.digest)).status, 403);
+  assert.equal((await approve(operatorToken, 'b'.repeat(64))).status, 409);
+  const approved = await approve(operatorToken, testMode.digest);
+  assert.equal(approved.status, 200, JSON.stringify(await approved.clone().json()));
+  const { reply_id: replyId } = await approved.json();
+  assert.match(replyId, /^reply_test_/);
+  assert.equal(await schedulerRequest(), 'idle');
+  assert.equal(dispatches.length, 0);
+  const externalDraft = await prepareColdDraft();
+  assert.notEqual(externalDraft.recipient, recipient);
+  assert.equal((await outreach('outreach/draft/approve', externalDraft, operatorToken)).status, 201);
+  assert.equal(await schedulerRequest({ ...testMode, sending: 'true' }), 'disabled');
+  assert.equal(await schedulerRequest({ ...testMode, recipient: 'different@example.test' }), 'idle');
+  const outcomes = await Promise.all(Array.from({ length: 8 }, () => schedulerRequest(testMode)));
+  assert.equal(outcomes.filter(outcome => outcome === 'attempted').length, 1);
+  assert.deepEqual(dispatches.map(({ outreach_id, to }) => ({ outreach_id, to })), [{ outreach_id: replyId, to: recipient }]);
+  assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies WHERE reply_id = ?1')
+    .bind(replyId).first('state'), 'accepted');
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM outreach_ledger').first('n'), 0);
+  assert.equal(await schedulerRequest(testMode), 'idle');
+  assert.equal(dispatches.length, 1);
 });
 
 test('workerd can invoke the named private dispatch RPC without an HTTP route or Access token', async () => {
