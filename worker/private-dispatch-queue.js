@@ -1,7 +1,7 @@
 import { validCommercialMessage } from './hostinger-mail.js';
-import { dispatchThreadReply, reserveThreadReply, validMeetingDraft } from './hostinger-replies.js';
+import { dispatchThreadReply, internalReplyTarget, reserveThreadReply, validMeetingDraft } from './hostinger-replies.js';
 import { sha256 } from './mail-http.js';
-import { appendAudit, campaignPhase, EMAIL_DESK_WORKFLOW, normalizeEmail, reserveSend } from './outreach-governance.js';
+import { appendAudit, campaignPhase, EMAIL_DESK_WORKFLOW, reserveSend } from './outreach-governance.js';
 
 const draftColumns = `json_array(business_email_norm, email_draft_subject, email_draft_body,
   draft_verified_at, founder_authorized_at)`;
@@ -35,13 +35,13 @@ export async function approveProspectDraft(db, { prospect_id, recipient, subject
 
 export async function runApprovedDispatch(env, key, dispatchOutreach, clock = () => new Date().toISOString()) {
   if (!authorized(key, env.PRIVATE_DISPATCH_KEY)) return 'unauthorized';
+  const target = internalReplyTarget(env);
+  const sendsEnabled = target ? env.OUTREACH_SENDING_ENABLED === 'false'
+    : env.PRIVATE_DISPATCH_MODE === 'commercial' && env.OUTREACH_SENDING_ENABLED === 'true';
   if (env.APP_ENV !== 'production' || env.PRIVATE_DISPATCH_ENABLED !== 'true' ||
-      env.OUTREACH_GOVERNANCE_ENABLED !== 'true' || env.OUTREACH_SENDING_ENABLED !== 'true' ||
+      env.OUTREACH_GOVERNANCE_ENABLED !== 'true' || !sendsEnabled ||
       env.HOSTINGER_INBOUND_ENABLED !== 'true' || !env.OUTREACH_TRANSPORT_KEY || !env.OUTREACH_TRANSPORT?.fetch ||
       !env.DB) return 'disabled';
-  const mode = env.PRIVATE_DISPATCH_MODE;
-  const recipient = mode === 'internal_test' ? normalizeEmail(env.PRIVATE_DISPATCH_TEST_RECIPIENT) : null;
-  if (mode !== 'commercial' && !recipient) return 'disabled';
   const db = env.DB;
   const now = clock();
   const phase = campaignPhase(now);
@@ -52,10 +52,11 @@ export async function runApprovedDispatch(env, key, dispatchOutreach, clock = ()
     const { results } = await db.prepare(`SELECT r.reply_id FROM hostinger_thread_replies r
       JOIN hostinger_inbox_messages i ON i.message_digest = r.message_digest
       WHERE r.state = 'approved' AND julianday(r.approved_at) BETWEEN julianday(?1, '-1 day') AND julianday(?1)
-        AND (?2 IS NULL OR r.recipient = ?2)
-      ORDER BY i.received_at, r.inbox_uid LIMIT 10`).bind(now, recipient).all();
+        AND ((?2 IS NULL AND substr(r.reply_id, 1, 11) <> 'reply_test_')
+          OR (r.recipient = ?2 AND r.message_digest = ?3 AND substr(r.reply_id, 1, 11) = 'reply_test_'))
+      ORDER BY i.received_at, r.inbox_uid LIMIT 10`).bind(now, target?.recipient ?? null, target?.digest ?? null).all();
     for (const reply of results) {
-      if (!await reserveThreadReply(db, reply.reply_id, now)) continue;
+      if (!await reserveThreadReply(db, reply.reply_id, now, target)) continue;
       const outcome = await dispatchThreadReply(db, env, reply.reply_id, clock());
       await appendAudit(db, { actor: 'private-dispatch', action: 'hostinger.reply.dispatch', subject_type: 'reply',
         subject_id: reply.reply_id, outcome: 'info', detail: { state: outcome?.state ?? 'held' } });
@@ -64,14 +65,14 @@ export async function runApprovedDispatch(env, key, dispatchOutreach, clock = ()
     if (results.length > 0) return 'held';
   }
 
+  if (target) return 'idle';
   if (!phase.coldOutreachAllowed) return 'closed';
   const { results } = await db.prepare(`SELECT p.prospect_id, ${draftColumns} AS draft, a.content_sha256
     FROM prospect_queue p JOIN outreach_dispatch_approvals a ON p.prospect_id = a.prospect_id
     WHERE p.qualification_status = 'ELIGIBLE' AND p.operational_readiness_status = 'ready'
       AND julianday(a.approved_at) <= julianday(?1)
-      AND (?2 IS NULL OR p.business_email_norm = ?2)
       AND NOT EXISTS (SELECT 1 FROM outreach_ledger l WHERE l.idempotency_key = 'private:' || p.prospect_id || ':' || a.content_sha256)
-    ORDER BY p.priority, a.approved_at DESC, p.prospect_id, a.content_sha256 LIMIT 20`).bind(now, recipient).all();
+    ORDER BY p.priority, a.approved_at DESC, p.prospect_id, a.content_sha256 LIMIT 20`).bind(now).all();
   for (const candidate of results) {
     const [, subject, text] = JSON.parse(candidate.draft);
     if (await sha256(candidate.draft) !== candidate.content_sha256 || !validMeetingDraft(subject, text)) continue;
