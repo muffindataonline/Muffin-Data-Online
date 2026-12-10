@@ -1,7 +1,7 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "muffin-data",
-	"main": "worker/index.js",
+	"main": "worker/production.js",
 	"compatibility_date": "2025-09-01",
 	"compatibility_flags": [
 		"nodejs_compat"
@@ -54,6 +54,8 @@
 		"APP_ENV": "production",
 		"OUTREACH_GOVERNANCE_ENABLED": "false",
 		"OUTREACH_SENDING_ENABLED": "false",
+		"PRIVATE_DISPATCH_ENABLED": "false",
+		"PRIVATE_DISPATCH_MODE": "disabled",
 		"RESEND_DELIVERY_TRACKING_ENABLED": "false",
 		"HOSTINGER_INBOUND_ENABLED": "false",
 		"MAIL_FROM": "Muffin Data <noreply@muffindata.online>",

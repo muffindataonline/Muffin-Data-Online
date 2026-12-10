@@ -1,10 +1,17 @@
 # Outreach governance
 
-The Worker mounts the internal API only on canonical production HTTPS when `OUTREACH_GOVERNANCE_ENABLED` is `true`. Production, development and staging declare all three toggles as `false`: `OUTREACH_GOVERNANCE_ENABLED`, `OUTREACH_SENDING_ENABLED` and `RESEND_DELIVERY_TRACKING_ENABLED`. Development, staging and local hosts suppress both mail paths and reject the internal endpoint even if production flags or credentials are present. Keep local Wrangler origin settings in local overrides and production origins limited to apex and www.
+The Worker mounts the governance API on canonical production HTTPS when `OUTREACH_GOVERNANCE_ENABLED` is `true`. Production, development and staging declare `OUTREACH_GOVERNANCE_ENABLED`, `OUTREACH_SENDING_ENABLED` and `RESEND_DELIVERY_TRACKING_ENABLED` as `false`. Development, staging and local hosts suppress both mail paths. Staging exposes only the signed status check described below. Keep local Wrangler origin settings in local overrides and production origins limited to apex and www.
 
 ## API access
 
 Put Cloudflare Access Service Auth on the production path `/internal/workflow/*`. Configure an exact team issuer in `OUTREACH_ACCESS_ISSUER`, the application's audience in `OUTREACH_ACCESS_AUDIENCE`, and three distinct Service Token Client IDs in `OUTREACH_ACCESS_EMAIL_DESK`, `OUTREACH_ACCESS_COMMERCIAL_DESK` and `OUTREACH_ACCESS_EXEC_REPORT`. The gateway validates the signed Access JWT and uses its authenticated Client ID to select an internal Worker secret. It ignores caller-supplied role or downstream bearer headers. Each workflow uses the gateway prefix, for example `/internal/workflow/outreach/status`. The only direct bearer endpoint is the separate operator outcome endpoint. Never put the operator token in a scheduled workflow. [Access service credentials](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) · [Access JWT validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
+
+### Staging Email Desk authentication
+
+1. Generate 32 random bytes and encode them as 64 lowercase hex characters. Store the same value as `OUTREACH_STAGING_SIGNING_KEY` on the `muffin-data-staging` Worker and in the GitHub Actions `staging` environment. Keep the key out of logs, command arguments and chat. Limit the GitHub environment to the protected staging branch and keep its review controls.
+2. Promote the reviewed change through the existing development and staging workflow. After staging deployment, the separate **Verify signed staging Email Desk status** job uses only the staging signing key. It does not load Hostinger, deployment or SMTP credentials. It calls the fixed HTTPS status URL, rejects redirects, and expects an unsigned HTTP 401 and a signed HTTP 200 with sending disabled.
+3. The HMAC covers the method, full URL and expiry. The Worker accepts an expiry at most 60 seconds in the future. A captured request can be replayed within that window and can only retrieve a fixed status response. The handler needs no database or provider binding. Keep all staging sending flags disabled.
+4. The staging check has no mail connector. Verify the actual Email Desk scheduler separately by inspecting its identity, tools, credential bindings and outbound policy. Do not call a send endpoint.
 
 | Workflow | Worker secret name | Operations |
 | --- | --- | --- |

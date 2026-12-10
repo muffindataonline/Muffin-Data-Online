@@ -9,18 +9,22 @@ import { after, before, beforeEach, test } from "node:test";
 import { unstable_splitSqlQuery } from "wrangler";
 import { base, fixtures } from "./submission-fixtures.js";
 import { CRM_SNAPSHOT_SQL } from "../worker/outreach-governance.js";
+import { checkStagingEmailDesk } from "../scripts/ci/check-staging-email-desk.mjs";
 
 const require = createRequire(import.meta.url);
 const requireWrangler = createRequire(require.resolve("wrangler"));
 const { Miniflare, convertV4MiniflareOptions } = requireWrangler("miniflare");
 const { build } = requireWrangler("esbuild");
 const origin = "https://www.muffindata.online";
+const stagingOrigin = "https://staging.muffindata.online";
 const baseMigrations = ["0001_init.sql", "0002_contact.sql", "0003_quotes.sql", "0004_submissions.sql"];
 const governanceMigration = "0005_outreach_governance.sql";
 const deliveryMigration = "0006_transactional_email_delivery.sql";
 const hostingerMigration = "0007_hostinger_mail_intake.sql";
 const replyMigration = "0008_hostinger_thread_replies.sql";
 const replyGateMigration = "0009_hostinger_reply_gate_release.sql";
+const privateApprovalMigration = "0010_private_dispatch_approvals.sql";
+const privateKey = "cd".repeat(32);
 const sourceMessageId = "<original@example.test>";
 const sourceHash = "c".repeat(64);
 const webhookBearer = "synthetic-hostinger-bearer";
@@ -35,6 +39,7 @@ const operatorToken = "synthetic-operator-test-token";
 const transportProof = "synthetic-transport-proof";
 const issuer = "https://synthetic-access.cloudflareaccess.com";
 const audience = "synthetic-workflow-audience";
+const stagingKey = "ab".repeat(32);
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const testJwk = { ...keys.publicKey.export({ format: "jwk" }), kid: "synthetic-jwk", alg: "RS256" };
 const crmSchema = `CREATE TABLE crm_lead_links (email TEXT PRIMARY KEY COLLATE NOCASE,
@@ -78,12 +83,32 @@ before(async () => {
       resolveDir: cwd, loader: "js",
       contents: `
         import worker from './worker/index.js';
-        import { handleInternalRequest } from './worker/internal-routes.js';
+        import { dispatchOutreach, handleInternalRequest } from './worker/internal-routes.js';
         import { createTransport } from './worker/outreach-transport.js';
+        import { runApprovedDispatch } from './worker/private-dispatch-queue.js';
+        import scheduler from './worker/outreach-scheduler.js';
         const adapter = createTransport();
         export default {
-          fetch(request, env) {
+          async fetch(request, env) {
             const path = new URL(request.url).pathname;
+            if (path === '/synthetic-scheduler') {
+              const options = await request.json();
+              let result = 'not_called';
+              const active = options.enabled !== false ? 'true' : 'false';
+              await scheduler.scheduled(null, { PRIVATE_DISPATCH_ENABLED: active, PRIVATE_DISPATCH_KEY: options.key,
+                GOVERNANCE_DISPATCH: { async run(key) {
+                  result = await runApprovedDispatch({ ...env, PRIVATE_DISPATCH_ENABLED: options.governanceDisabled ? 'false' : 'true',
+                    APP_ENV: options.env ?? env.APP_ENV, PRIVATE_DISPATCH_MODE: options.mode ?? 'commercial',
+                    PRIVATE_DISPATCH_TEST_RECIPIENT: options.recipient }, key, dispatchOutreach, () => options.now ?? '${clock}');
+                  return 'tested';
+                } } });
+              return Response.json({ result });
+            }
+            if (path === '/synthetic-scheduler-http') return scheduler.fetch();
+            if (path === '/synthetic-cold-claim') {
+              const { id, draft } = await request.json();
+              return dispatchOutreach(env.DB, env, id, () => '${clock}', draft);
+            }
             if (path === '/synthetic-adapter/send') {
               return adapter.fetch(new Request('https://outreach-transport.internal/send', request), env);
             }
@@ -92,6 +117,9 @@ before(async () => {
             }
             if (env.DB && path.startsWith('/api/submissions/') && request.headers.has('x-test-db-down')) {
               return worker.fetch(request, { ...env, DB: undefined });
+            }
+            if (new URL(request.url).hostname === 'staging.muffindata.online') {
+              return worker.fetch(request, { ...env, APP_ENV: 'staging', DB: undefined });
             }
             return worker.fetch(request, env);
           },
@@ -120,6 +148,8 @@ before(async () => {
       OUTREACH_ACCESS_EMAIL_DESK: "synthetic-email-principal",
       OUTREACH_ACCESS_COMMERCIAL_DESK: "synthetic-commercial-principal",
       OUTREACH_ACCESS_EXEC_REPORT: "synthetic-report-principal",
+      OUTREACH_STAGING_SIGNING_KEY: stagingKey,
+      PRIVATE_DISPATCH_KEY: privateKey,
     },
     outboundService: async (request) => {
       if (request.url === issuer + "/cdn-cgi/access/certs") {
@@ -192,7 +222,7 @@ before(async () => {
   for (const target of [db, restore]) {
     await applySql("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT UNIQUE)", target);
   }
-  for (const name of [...baseMigrations, governanceMigration, deliveryMigration, hostingerMigration, replyMigration, replyGateMigration]) await applyMigration(name);
+  for (const name of [...baseMigrations, governanceMigration, deliveryMigration, hostingerMigration, replyMigration, replyGateMigration, privateApprovalMigration]) await applyMigration(name);
   await applySql(crmSchema);
 });
 
@@ -215,6 +245,7 @@ beforeEach(async () => {
     DELETE FROM hostinger_dispatch_intents;
     DELETE FROM submissions;
     DELETE FROM outreach_ledger;
+    DELETE FROM outreach_dispatch_approvals;
     DELETE FROM prospect_queue;
     DELETE FROM email_suppressions;
     DELETE FROM crm_lead_links;
@@ -404,13 +435,14 @@ test("Workers verifies the Access signature and confines each principal to its a
   const status = await gateway("outreach/status", read);
   assert.equal(status.status, 200, "certificate requests: " + certRequests + "; " + await status.text());
   assert.equal((await gateway("outreach/status", report)).status, 200);
-  assert.equal((await gateway("outreach/reserve", read, "POST")).status, 403);
-  assert.equal((await gateway("outreach/dispatch", report, "POST")).status, 403);
-  assert.equal((await gateway("suppressions/import", read, "POST")).status, 403);
+  assert.equal((await gateway("outreach/reserve", read, "POST")).status, 404);
+  assert.equal((await gateway("outreach/dispatch", report, "POST")).status, 404);
+  assert.equal((await gateway("suppressions/import", read, "POST")).status, 404);
   assert.equal((await gateway("outreach/outcome", email, "POST")).status, 404);
   assert.equal((await gateway("mail/reply/approve", email, "POST")).status, 404);
-  assert.equal((await gateway("mail/reply/reserve", read, "POST")).status, 403);
-  assert.equal((await gateway("outreach/reserve", email, "POST")).status, 400);
+  for (const path of ["outreach/reserve", "outreach/dispatch", "mail/reply/reserve", "mail/reply/dispatch", "suppressions/import"]) {
+    assert.equal((await gateway(path, email, "POST")).status, 404);
+  }
   assert.equal((await gateway("outreach/status", assertion("unknown"))).status, 401);
   assert.equal((await gateway("outreach/status", assertion("synthetic-email-principal", { aud: ["other"] }))).status, 401);
   assert.equal((await gateway("outreach/status", assertion("synthetic-email-principal", { exp: 1 }))).status, 401);
@@ -418,6 +450,46 @@ test("Workers verifies the Access signature and confines each principal to its a
   assert.equal((await runtime.dispatchFetch(origin + "/internal/outreach/reserve", {
     method: "POST", headers: { authorization: "Bearer " + emailToken },
   })).status, 404);
+});
+
+test("staging accepts signed Email Desk status checks and never reaches a mail provider", async () => {
+  const path = "/internal/workflow/outreach/status";
+  const endpoint = stagingOrigin + path;
+  let validHeaders;
+  const request = async (url, options) => {
+    assert.equal(url, endpoint);
+    assert.equal(options.redirect, "error");
+    const response = await runtime.dispatchFetch(url, options);
+    if (options.headers["x-muffin-staging-signature"]) {
+      validHeaders = options.headers;
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+    }
+    return response;
+  };
+  await checkStagingEmailDesk(stagingKey, request);
+  await assert.rejects(checkStagingEmailDesk("fe".repeat(32), request), /Signed gateway probe must succeed/);
+  await checkStagingEmailDesk(stagingKey, request);
+  const now = Math.floor(Date.now() / 1000);
+  for (const expires of [now - 1, now + 120]) {
+    const signature = createHmac("sha256", stagingKey)
+      .update(`muffin-staging-email-desk-v1\nGET\n${endpoint}\n${expires}`).digest("base64url");
+    const headers = { "x-muffin-staging-expires": String(expires), "x-muffin-staging-signature": signature };
+    assert.equal((await runtime.dispatchFetch(endpoint, { headers })).status, 401);
+  }
+  assert.equal((await runtime.dispatchFetch(endpoint, { headers: {
+    "cf-access-jwt-assertion": assertion("synthetic-email-principal"), authorization: "Bearer " + emailToken,
+  } })).status, 401);
+  assert.equal((await runtime.dispatchFetch(endpoint + "?send=1", { headers: validHeaders })).status, 404);
+  assert.equal((await runtime.dispatchFetch(origin + path, { headers: validHeaders })).status, 401);
+  assert.equal((await runtime.dispatchFetch(endpoint, { method: "POST", headers: validHeaders })).status, 405);
+  for (const route of ["outreach/reserve", "outreach/dispatch", "mail/reply/dispatch", "suppressions/import"]) {
+    assert.equal((await runtime.dispatchFetch(stagingOrigin + "/internal/workflow/" + route, {
+      method: "POST", headers: validHeaders,
+    })).status, 404);
+  }
+  assert.equal(dispatches.length, 0);
+  assert.equal(providerSends.length, 0);
+  assert.equal(notifications.length, 0);
 });
 
 test("workerd runs the private REST adapter against mock HTTPS only", async () => {
@@ -527,6 +599,154 @@ async function approveReply() {
   assert.equal(approval.status, 200, JSON.stringify(await approval.clone().json()));
   return (await approval.json()).reply_id;
 }
+
+function schedulerRequest(options = {}) {
+  return runtime.dispatchFetch(origin + '/synthetic-scheduler', {
+    method: 'POST', body: JSON.stringify({ key: privateKey, ...options }),
+  }).then((response) => response.json()).then(({ result }) => result);
+}
+
+async function prepareColdDraft(id = 'alpha') {
+  const recipient = await prospect(id);
+  const { subject, text } = stagedReply;
+  await db.prepare('UPDATE prospect_queue SET email_draft_subject = ?1, email_draft_body = ?2 WHERE prospect_id = ?3')
+    .bind(subject, text, id).run();
+  return { prospect_id: id, recipient, subject, text };
+}
+
+test('Private scheduler rejects public HTTP, a wrong principal, disabled flags and nonproduction', async () => {
+  await approveReply();
+  assert.equal((await runtime.dispatchFetch(origin + '/synthetic-scheduler-http')).status, 404);
+  assert.equal(await schedulerRequest({ enabled: false }), 'not_called');
+  assert.equal(await schedulerRequest({ key: 'ef'.repeat(32) }), 'unauthorized');
+  assert.equal(await schedulerRequest({ governanceDisabled: true }), 'disabled');
+  assert.equal(await schedulerRequest({ env: 'staging' }), 'disabled');
+  assert.equal(await schedulerRequest({ mode: 'unrecognized' }), 'disabled');
+  assert.equal(await schedulerRequest({ mode: 'internal_test' }), 'disabled');
+  assert.equal(await schedulerRequest({ mode: 'internal_test', recipient: 'internal@example.test' }), 'idle');
+  assert.equal(await schedulerRequest({ now: '2026-12-31T18:30:00.000Z' }), 'closed');
+  assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies').first('state'), 'approved');
+  assert.equal(dispatches.length, 0);
+});
+
+test('workerd can invoke the named private dispatch RPC without an HTTP route or Access token', async () => {
+  const bundle = await build({ absWorkingDir: cwd, entryPoints: ['worker/private-dispatch.js'],
+    bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
+  const rpcRuntime = new Miniflare(convertV4MiniflareOptions({ workers: [
+    { name: 'probe', modules: true, compatibilityDate: '2025-09-01',
+      script: `export default { async fetch(_request, env) {
+        return Response.json([
+          await env.GOVERNANCE_DISPATCH.run('wrong-key'),
+          await env.GOVERNANCE_DISPATCH.run(env.TEST_KEY),
+        ]);
+      } };`,
+      bindings: { TEST_KEY: privateKey },
+      serviceBindings: { GOVERNANCE_DISPATCH: { name: 'governance', entrypoint: 'PrivateDispatch' } } },
+    { name: 'governance', modules: true, compatibilityDate: '2025-09-01',
+      script: bundle.outputFiles[0].text,
+      bindings: { PRIVATE_DISPATCH_KEY: privateKey, APP_ENV: 'production', PRIVATE_DISPATCH_ENABLED: 'false' } },
+  ] }));
+  try {
+    const response = await rpcRuntime.dispatchFetch('https://synthetic.example.test');
+    assert.deepEqual(await response.json(), ['unauthorized', 'disabled']);
+  } finally {
+    await rpcRuntime.dispose();
+  }
+});
+
+test('staging scheduler reaches only the staging RPC and never calls its mock transport', async () => {
+  const bundle = await build({ absWorkingDir: cwd, stdin: { resolveDir: cwd, contents: `
+    import scheduler from './worker/outreach-scheduler.js';
+    export default { async fetch(request, env) {
+      if (new URL(request.url).pathname === '/http') return scheduler.fetch();
+      let result = 'not_called';
+      await scheduler.scheduled(null, { PRIVATE_DISPATCH_ENABLED: env.PRIVATE_DISPATCH_ENABLED,
+        PRIVATE_DISPATCH_KEY: env.TEST_KEY, GOVERNANCE_DISPATCH: { async run(key) {
+          result = await env.GOVERNANCE_DISPATCH.run(key);
+          return result;
+        } } });
+      return Response.json(result);
+    } };` }, bundle: true, format: 'esm', write: false });
+  const governanceBundle = await build({ absWorkingDir: cwd, entryPoints: ['worker/private-dispatch.js'],
+    bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
+  let transportCalls = 0;
+  const workers = [
+    ...['false', 'true'].map(active => ({
+      name: `muffin-data-outreach-scheduler-staging-${active}`,
+      modules: true, compatibilityDate: '2025-09-01', script: bundle.outputFiles[0].text,
+      bindings: { TEST_KEY: privateKey, PRIVATE_DISPATCH_ENABLED: active },
+      serviceBindings: { GOVERNANCE_DISPATCH: { name: 'muffin-data-staging', entrypoint: 'PrivateDispatch' } },
+    })),
+    { name: 'muffin-data-staging', modules: true, compatibilityDate: '2025-09-01',
+      script: governanceBundle.outputFiles[0].text,
+      bindings: { APP_ENV: 'staging', PRIVATE_DISPATCH_KEY: privateKey, PRIVATE_DISPATCH_ENABLED: 'true',
+        PRIVATE_DISPATCH_MODE: 'commercial', OUTREACH_GOVERNANCE_ENABLED: 'true', OUTREACH_SENDING_ENABLED: 'true',
+        HOSTINGER_INBOUND_ENABLED: 'true', OUTREACH_TRANSPORT_KEY: transportProof },
+      d1Databases: { DB: 'synthetic-staging-dispatch-db' },
+      serviceBindings: { OUTREACH_TRANSPORT: () => { transportCalls++; return new Response(null, { status: 502 }); } },
+    },
+  ];
+  const stagingRuntime = new Miniflare(convertV4MiniflareOptions({ workers }));
+  try {
+    const disabled = await stagingRuntime.getWorker('muffin-data-outreach-scheduler-staging-false');
+    const misconfigured = await stagingRuntime.getWorker('muffin-data-outreach-scheduler-staging-true');
+    assert.equal((await disabled.fetch('https://synthetic.example.test/http')).status, 404);
+    assert.equal(await (await disabled.fetch('https://synthetic.example.test/probe')).json(), 'not_called');
+    assert.equal(await (await misconfigured.fetch('https://synthetic.example.test/probe')).json(), 'disabled');
+    assert.equal(transportCalls, 0);
+  } finally {
+    await stagingRuntime.dispose();
+  }
+});
+
+test('Private scheduler prioritizes an inbound reply and never retries ambiguous provider acceptance', async () => {
+  const replyId = await approveReply();
+  const draft = await prepareColdDraft();
+  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
+  transportStatus = 'lost_response';
+  const results = await Promise.all(Array.from({ length: 8 }, () => schedulerRequest()));
+  assert.equal(results.filter((status) => status === 'attempted').length, 1);
+  assert.deepEqual(dispatches.map((msg) => msg.outreach_id), [replyId]);
+  assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies').first('state'), 'ambiguous');
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM outreach_ledger').first('n'), 0);
+  assert.equal(await schedulerRequest({ now: '2026-12-10T07:01:00.000Z' }), 'idle');
+  assert.equal(dispatches.length, 1);
+});
+
+test('Private cold dispatch requires the operator, exact reviewed content and a fresh CRM snapshot', async () => {
+  const draft = await prepareColdDraft();
+  assert.equal(await schedulerRequest(), 'idle');
+  assert.equal((await outreach('outreach/draft/approve', draft)).status, 403);
+  assert.equal((await outreach('outreach/draft/approve', { ...draft, recipient: 'other@example.test' }, operatorToken)).status, 409);
+  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
+  await db.prepare("UPDATE prospect_queue SET email_draft_body = 'Changed' WHERE prospect_id = 'alpha'").run();
+  assert.equal(await schedulerRequest(), 'idle');
+  await db.prepare("UPDATE prospect_queue SET email_draft_body = ?1 WHERE prospect_id = 'alpha'").bind(draft.text).run();
+  await attestCrm('2026-12-09T05:59:00.000Z');
+  assert.equal(await schedulerRequest(), 'idle');
+  await attestCrm();
+  assert.equal(await schedulerRequest(), 'attempted');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].text, draft.text);
+  await schedulerRequest();
+  assert.equal(dispatches.length, 1);
+});
+
+test('A cold draft changed after reservation cannot be dispatched', async () => {
+  const draft = await prepareColdDraft();
+  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
+  const pinned = await db.prepare(`SELECT json_array(business_email_norm, email_draft_subject, email_draft_body,
+    draft_verified_at, founder_authorized_at) AS draft FROM prospect_queue`).first('draft');
+  const { outreach_id } = await (await reserve(draft.prospect_id)).json();
+  assert.ok(outreach_id);
+  await db.prepare("UPDATE prospect_queue SET email_draft_body = 'Changed' WHERE prospect_id = 'alpha'").run();
+  const claim = await runtime.dispatchFetch(origin + '/synthetic-cold-claim', {
+    method: 'POST', body: JSON.stringify({ id: outreach_id, draft: pinned }),
+  });
+  assert.equal(claim.status, 409);
+  assert.equal(dispatches.length, 0);
+  assert.equal(await db.prepare('SELECT state FROM outreach_ledger').first('state'), 'reserved');
+});
 
 test("Inbound reply requires exact source, affirmative evidence and an immutable operator-approved draft", async () => {
   await captureInbox();
