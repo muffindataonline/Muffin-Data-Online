@@ -28,6 +28,40 @@ const clientWith = (handler) => createMailClient(env, async (rawUrl, init) => {
 
 const identity = (...mailboxes) => Response.json({ data: { mailboxes } });
 
+test("internal test transport rejects commercial sends and requires the exact recipient and original thread", async () => {
+  let providerSends = 0;
+  const adapter = createTransport(async (url, request) => {
+    const path = new URL(url).pathname;
+    if (path === "/api/v1/me") return identity(mailbox);
+    if (path.endsWith("/INBOX/messages/17/text")) return Response.json({ data: { text: originalBody } });
+    if (path.endsWith("/INBOX/messages/17")) return Response.json({ data: original });
+    if (path.endsWith("/INBOX.Sent/messages/search")) return Response.json({ data: [], pagination: { total: 0 } });
+    assert.ok(path.endsWith("/send"));
+    assert.deepEqual(JSON.parse(request.body).to, [outbound.to]);
+    providerSends++;
+    return new Response(null, { status: 204 });
+  });
+  const flags = {
+    ...env, OUTREACH_ADAPTER_ENABLED: "false", OUTREACH_ADAPTER_TEST_RECIPIENT: outbound.to,
+    OUTREACH_ADAPTER_TEST_MESSAGE_DIGEST: await sha256(original.messageId),
+  };
+  const candidate = {
+    ...outbound, outreach_id: "reply_test_synthetic",
+    reply: { uid: original.uid, messageId: original.messageId,
+      contentHash: await sha256(JSON.stringify([original.messageId, outbound.to, original.subject, originalBody])) },
+  };
+  const send = (body, settings = flags) => adapter.fetch(new Request("https://outreach-transport.internal/send", {
+    method: "POST", headers: { authorization: "Bearer " + env.OUTREACH_TRANSPORT_KEY }, body: JSON.stringify(body),
+  }), settings);
+  assert.equal((await send(outbound)).status, 403);
+  assert.equal((await send({ ...candidate, to: "different@example.test" })).status, 403);
+  assert.equal((await send({ ...candidate, reply: { ...candidate.reply, messageId: "<different@example.test>" } })).status, 403);
+  assert.equal((await send(candidate, env)).status, 403);
+  assert.equal(providerSends, 0);
+  assert.equal((await (await send(candidate)).json()).status, "accepted");
+  assert.equal(providerSends, 1);
+});
+
 test("REST send preflights a single mailbox and will never send if the token exceeds that scope", async () => {
   let attempts = 0;
   const client = clientWith((url) => {

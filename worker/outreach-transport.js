@@ -1,16 +1,20 @@
-import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, readInboundThread, validCommercialMessage } from "./hostinger-mail.js";
-import { bearerMatches, readBoundedJson } from "./mail-http.js";
+import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, readInboundThread, validCommercialMessage, validContentHash } from "./hostinger-mail.js";
+import { bearerMatches, readBoundedJson, sha256 } from "./mail-http.js";
 
 export function createTransport(requestApi = fetch) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
       const sendingEnabled = env.OUTREACH_ADAPTER_ENABLED === "true";
-      const readEnabled = sendingEnabled || env.OUTREACH_ADAPTER_READ_ENABLED === "true";
+        const testDigest = env.OUTREACH_ADAPTER_TEST_MESSAGE_DIGEST;
+        const testRecipient = env.OUTREACH_ADAPTER_TEST_RECIPIENT;
+        const testEnabled = env.OUTREACH_ADAPTER_ENABLED === "false" &&
+          typeof testRecipient === "string" && testRecipient !== "" && validContentHash(testDigest);
+        const readEnabled = sendingEnabled || testEnabled || env.OUTREACH_ADAPTER_READ_ENABLED === "true";
       if (url.origin !== "https://outreach-transport.internal" || request.method !== "POST" ||
           !["/send", "/inbox", "/inbox-content", "/sent-evidence"].includes(url.pathname) ||
           env.OUTREACH_ADAPTER_ENV !== "production" ||
-          !(url.pathname === "/send" ? sendingEnabled : readEnabled)) return new Response(null, { status: 404 });
+            !(url.pathname === "/send" ? sendingEnabled || testEnabled : readEnabled)) return new Response(null, { status: 404 });
       if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return new Response(null, { status: 401 });
       const client = createMailClient(env, requestApi);
       if (!client) return new Response(null, { status: 503 });
@@ -26,6 +30,11 @@ export function createTransport(requestApi = fetch) {
         if (url.pathname === "/send") {
           if (!validCommercialMessage(input) || input.to !== input.to.toLowerCase()) {
             return new Response(null, { status: 400 });
+          }
+          const isInternal = input.outreach_id.startsWith("reply_test_");
+          if (testEnabled ? !isInternal || input.to !== testRecipient || !input.reply ||
+              await sha256(input.reply.messageId) !== testDigest : isInternal) {
+            return new Response(null, { status: 403 });
           }
           return result(await hostingerDispatch(client, input));
         }
