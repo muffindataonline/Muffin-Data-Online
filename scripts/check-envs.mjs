@@ -109,7 +109,7 @@ for (const [environment, { config, name }] of Object.entries(adapters)) {
       config.preview_urls !== false || config.routes?.length || config.assets ||
       config.observability?.enabled !== false || config.triggers?.crons?.length ||
       config.vars?.OUTREACH_ADAPTER_ENV !== environment || config.vars?.OUTREACH_ADAPTER_ENABLED !== "false" ||
-      Object.keys(config.vars ?? {}).length !== 2 ||
+      config.vars?.OUTREACH_ADAPTER_READ_ENABLED !== "false" || Object.keys(config.vars ?? {}).length !== 3 ||
       ["services", "d1_databases", "send_email", "kv_namespaces", "r2_buckets"].some((key) => config[key]?.length) ||
       (environment !== "production" && config.secrets?.required?.length)) {
     errors.push(`${name}: adapter must be private, disabled and isolated from website and storage bindings`);

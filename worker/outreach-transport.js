@@ -5,10 +5,12 @@ export function createTransport(requestApi = fetch) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      const sendingEnabled = env.OUTREACH_ADAPTER_ENABLED === "true";
+      const readEnabled = sendingEnabled || env.OUTREACH_ADAPTER_READ_ENABLED === "true";
       if (url.origin !== "https://outreach-transport.internal" || request.method !== "POST" ||
           !["/send", "/inbox", "/inbox-content", "/sent-evidence"].includes(url.pathname) ||
           env.OUTREACH_ADAPTER_ENV !== "production" ||
-          env.OUTREACH_ADAPTER_ENABLED !== "true") return new Response(null, { status: 404 });
+          !(url.pathname === "/send" ? sendingEnabled : readEnabled)) return new Response(null, { status: 404 });
       if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return new Response(null, { status: 401 });
       const client = createMailClient(env, requestApi);
       if (!client) return new Response(null, { status: 503 });
