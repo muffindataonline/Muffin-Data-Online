@@ -22,10 +22,12 @@ if [ -n "${EXPECTED_SHA256:-}" ] && [ "$ACTUAL" != "$EXPECTED_SHA256" ]; then
   echo "::error::release checksum $ACTUAL differs from the one deployed upstream ($EXPECTED_SHA256)"; exit 1
 fi
 
-rm -rf dist .release/worker
+rm -rf dist .release/worker .release/scheduler
 tar -xzf "$TAR"
 [ "$(jq -r .tree dist/release.json)" = "$TREE" ] || { echo "::error::dist/release.json does not match tree $TREE"; exit 1; }
 [ "$(sha256sum .release/worker/index.js | cut -d' ' -f1)" = "$(jq -r .worker_sha256 "$MANIFEST")" ] || { echo "::error::Worker bundle checksum mismatch"; exit 1; }
+SCHEDULER=.release/scheduler/outreach-scheduler.js
+[ -f "$SCHEDULER" ] && [ "$(sha256sum "$SCHEDULER" | cut -d' ' -f1)" = "$(jq -r .scheduler_sha256 "$MANIFEST")" ] || { echo "::error::Scheduler bundle checksum mismatch"; exit 1; }
 
 echo "✓ release verified: sha256 $ACTUAL, tree $TREE, commit $(jq -r .commit "$MANIFEST")"
 echo "sha256=$ACTUAL" >> "${GITHUB_OUTPUT:-/dev/null}"

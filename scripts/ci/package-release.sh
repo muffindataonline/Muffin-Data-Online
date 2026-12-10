@@ -19,16 +19,20 @@ jq -n --arg tree "$TREE" --arg commit "$COMMIT" --arg ref "$REF" --arg run_id "$
 # 2. Bundle the Worker once. The bundle does not depend on which wrangler config is used (vars and
 #    bindings are attached at upload time), so production's config is used for bundling.
 npx --no-install wrangler deploy --dry-run --outdir .release/worker --config wrangler.jsonc
+# Keep the release artifact entrypoint stable when the source entrypoint changes.
+mv .release/worker/production.js .release/worker/index.js
+npx --no-install wrangler deploy --dry-run --outdir .release/scheduler --config wrangler.outreach-scheduler.jsonc --env staging
 
 # 3. Reproducible tarball (sorted, fixed mtime/owner, gzip without timestamp).
-tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - dist .release/worker \
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - dist .release/worker .release/scheduler \
   | gzip -n -9 > "$OUT/muffinjobs-release.tar.gz"
 SHA256="$(sha256sum "$OUT/muffinjobs-release.tar.gz" | cut -d' ' -f1)"
 echo "$SHA256  muffinjobs-release.tar.gz" > "$OUT/muffinjobs-release.tar.gz.sha256"
 
 jq --arg sha256 "$SHA256" --arg bytes "$(stat -c%s "$OUT/muffinjobs-release.tar.gz")" \
    --arg worker_sha256 "$(sha256sum .release/worker/index.js | cut -d' ' -f1)" \
-   '. + {sha256:$sha256, bytes:($bytes|tonumber), worker_sha256:$worker_sha256}' dist/release.json > "$OUT/release-manifest.json"
+   --arg scheduler_sha256 "$(sha256sum .release/scheduler/outreach-scheduler.js | cut -d' ' -f1)" \
+   '. + {sha256:$sha256, bytes:($bytes|tonumber), worker_sha256:$worker_sha256, scheduler_sha256:$scheduler_sha256}' dist/release.json > "$OUT/release-manifest.json"
 
 echo "Release packaged"
 echo "  tree:    $TREE"

@@ -646,7 +646,15 @@ const CURRENT_PROSPECT = `
     AND (h.state = 'reconciled_sent' OR h.error_detail LIKE 'permanent_rejection:recipient:%'
       OR h.error_detail LIKE 'permanent_rejection:acceptance:%'))`;
 
-export async function reserveSend(db, { prospectId, workflowId, idempotencyKey, now }) {
+// NULL preserves the existing governance contract. Private dispatch always supplies the reviewed row.
+const matchReviewedDraft = (parameter) => `(${parameter} IS NULL OR json_array(
+  p.business_email_norm, p.email_draft_subject, p.email_draft_body, p.draft_verified_at, p.founder_authorized_at
+) = ${parameter})`;
+const privateReplyGate = `AND NOT EXISTS (SELECT 1 FROM hostinger_thread_replies
+  WHERE state IN ('reserved','sending','accepted','ambiguous','failed','expired')
+     OR (state = 'approved' AND julianday(approved_at) BETWEEN julianday(?1, '-1 day') AND julianday(?1)))`;
+
+export async function reserveSend(db, { prospectId, workflowId, idempotencyKey, now, reviewedDraft = null }) {
   const at = new Date(now ?? Date.now()).toISOString();
   if (workflowId !== EMAIL_DESK_WORKFLOW) return { reserved: false, reasons: [REASON_CODES.WORKFLOW_NOT_AUTHORIZED] };
   if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 8) return { reserved: false, reasons: [REASON_CODES.IDEMPOTENCY_REPLAY] };
@@ -667,9 +675,11 @@ export async function reserveSend(db, { prospectId, workflowId, idempotencyKey, 
        AND NOT EXISTS (SELECT 1 FROM outreach_ledger WHERE state NOT IN ('reconciled_sent','reconciled_not_sent'))
        AND ${CURRENT_PROSPECT}
        ${verifiedCrmAtWrite('?8', '?9')}
+       AND ${matchReviewedDraft('?10')}
+       ${reviewedDraft === null ? '' : privateReplyGate}
     ON CONFLICT(idempotency_key) DO NOTHING
     RETURNING outreach_id`
-  ).bind(at, outreachId, idempotencyKey, workflowId, expiresAt, prospectId, cutoff, crmEvidence.snapshot, crmEvidence.hash).first();
+  ).bind(at, outreachId, idempotencyKey, workflowId, expiresAt, prospectId, cutoff, crmEvidence.snapshot, crmEvidence.hash, reviewedDraft).first();
   if (result) return { reserved: true, outreach_id: outreachId, reservation_expires_at: expiresAt };
   if (await replay()) return { reserved: false, reasons: [REASON_CODES.IDEMPOTENCY_REPLAY] };
   const current = await readinessCheck(db, { prospectId, workflowId, now: at });
@@ -687,7 +697,7 @@ const PRIOR_STATES = new Map([
 ]);
 export const OUTCOME_STATES = [...PRIOR_STATES.keys()];
 
-export async function recordSendOutcome(db, { outreachId, state, providerRef, errorDetail, now, workflowId = EMAIL_DESK_WORKFLOW, includeMessage = false }) {
+export async function recordSendOutcome(db, { outreachId, state, providerRef, errorDetail, now, workflowId = EMAIL_DESK_WORKFLOW, includeMessage = false, reviewedDraft = null }) {
   const priorStates = PRIOR_STATES.get(state);
   if (!priorStates || workflowId !== EMAIL_DESK_WORKFLOW) return { ok: false, error: 'invalid_transition' };
   if (state.startsWith('reconciled_') && !providerRef?.trim()) return { ok: false, error: 'reconciliation_evidence_required' };
@@ -712,13 +722,14 @@ export async function recordSendOutcome(db, { outreachId, state, providerRef, er
             EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id = 1 AND last_outreach_id = ?5) AND
             EXISTS (SELECT 1 FROM prospect_queue p WHERE p.prospect_id = outreach_ledger.prospect_id
                     AND ${CURRENT_PROSPECT}
-                    ${verifiedCrmAtWrite('?9', '?10')})))
+                    ${verifiedCrmAtWrite('?9', '?10')}
+                    AND ${matchReviewedDraft('?11')})))
       RETURNING outreach_id, CASE WHEN ?8 AND state = 'sending' THEN
         (SELECT json_object('to', business_email_norm, 'subject', email_draft_subject, 'text', email_draft_body)
            FROM prospect_queue WHERE prospect_queue.prospect_id = outreach_ledger.prospect_id)
       END AS message`
   ).bind(at, state, providerRef ?? null, errorDetail ?? null, outreachId, workflowId,
-    JSON.stringify(priorStates), includeMessage ? 1 : 0, crmEvidence?.snapshot ?? null, crmEvidence?.hash ?? null).first();
+    JSON.stringify(priorStates), includeMessage ? 1 : 0, crmEvidence?.snapshot ?? null, crmEvidence?.hash ?? null, reviewedDraft).first();
   if (!result) return { ok: false, error: 'invalid_transition_or_reservation' };
   const outcome = { ok: true, outreach_id: outreachId, state };
   if (includeMessage && result.message) outcome.message = JSON.parse(result.message);

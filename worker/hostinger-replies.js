@@ -23,7 +23,7 @@ const freshApproval = `julianday(r.approved_at) BETWEEN julianday(?1, '-1 day') 
 const opaque = (value) => typeof value === "string" && /^[a-z0-9_.:-]{8,128}$/i.test(value);
 const SIGNATURE = "Best regards,\nKush Soni\nFounder & Managing Director\nMuffin Data\nhttps://muffindata.online";
 
-function validMeetingReply(subject, text) {
+export function validMeetingDraft(subject, text) {
   if (typeof subject !== "string" || typeof text !== "string") return false;
   const normalized = text.replace(/\r\n/g, "\n").trimEnd();
   if (!normalized.endsWith("\n\n" + SIGNATURE)) return false;
@@ -38,7 +38,7 @@ function validMeetingReply(subject, text) {
 async function hasReviewedMeetingDraft(db, id, state) {
   const draft = await db.prepare("SELECT subject, body FROM hostinger_thread_replies WHERE reply_id = ?1 AND state = ?2")
     .bind(id, state).first();
-  return !!draft && validMeetingReply(draft.subject, draft.body);
+  return !!draft && validMeetingDraft(draft.subject, draft.body);
 }
 
 export async function retrieveReplyThread(db, env, messageDigest) {
@@ -55,7 +55,7 @@ export async function retrieveReplyThread(db, env, messageDigest) {
 
 export async function approveThreadReply(db, env, input, now) {
   if (!validContentHash(input.source_content_hash) || !opaque(input.consent_ref) || !opaque(input.lawful_basis_ref) ||
-      !campaignPhase(now).inboundReplyAllowed || !validMeetingReply(input.subject, input.text)) return null;
+      !campaignPhase(now).inboundReplyAllowed || !validMeetingDraft(input.subject, input.text)) return null;
   const original = await retrieveReplyThread(db, env, input.message_digest);
   if (!original || original.answered || original.contentHash !== input.source_content_hash) return null;
   const crm = await verifiedCrmSnapshot(db, now);
