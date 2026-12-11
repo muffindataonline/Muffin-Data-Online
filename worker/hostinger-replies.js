@@ -179,8 +179,8 @@ export async function reconcileThreadReply(db, env, { reply_id, outcome, evidenc
       RETURNING reply_id, state`).bind(evidence_ref, now, reply_id).first();
   }
   if (outcome !== "sent") return null;
-  const row = await db.prepare(`SELECT recipient, subject, body, source_message_id
-    FROM hostinger_thread_replies WHERE reply_id = ?1 AND state IN ('sending','accepted','ambiguous')`)
+  const row = await db.prepare(`SELECT recipient, subject, body, source_message_id, state, proof
+    FROM hostinger_thread_replies WHERE reply_id = ?1 AND state IN ('sending','accepted','ambiguous','reconciled_sent')`)
     .bind(reply_id).first();
   if (!row) return null;
   const { proof } = await requestTransport(env, "/sent-evidence", {
@@ -188,7 +188,14 @@ export async function reconcileThreadReply(db, env, { reply_id, outcome, evidenc
     thread: { messageId: row.source_message_id, subject: row.subject, text: row.body },
   });
   if (!validContentHash(proof)) return null;
-  return db.prepare(`UPDATE hostinger_thread_replies SET state = 'reconciled_sent', proof = ?1, updated_at = ?2
+  const alreadyReconciled = { reply_id, state: 'reconciled_sent', already_reconciled: true };
+  if (row.state === 'reconciled_sent') return row.proof === proof ? alreadyReconciled : null;
+  const updated = await db.prepare(`UPDATE hostinger_thread_replies SET state = 'reconciled_sent', proof = ?1, updated_at = ?2
     WHERE reply_id = ?3 AND updated_at <= ?2 AND state IN ('sending','accepted','ambiguous')
     RETURNING reply_id, state`).bind(proof, now, reply_id).first();
+  if (updated) return updated;
+  // Another operator may have committed the same proof while the Sent lookup was in progress.
+  const matched = await db.prepare(`SELECT 1 FROM hostinger_thread_replies
+    WHERE reply_id = ?1 AND state = 'reconciled_sent' AND proof = ?2`).bind(reply_id, proof).first();
+  return matched ? alreadyReconciled : null;
 }
