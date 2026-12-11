@@ -58,6 +58,8 @@ let providerSends;
 let inboxRequests;
 let sentProof;
 let crmContact;
+let portalId;
+let contactReads;
 let replyEvidence;
 
 async function applySql(sql, target = db) {
@@ -186,9 +188,11 @@ before(async () => {
         return new Response(null, { status: 204 });
       }
       if (request.url.startsWith("https://api.hubapi.com/")) {
-        assert.equal(request.url, "https://api.hubapi.com/crm/v3/objects/contacts/123?properties=email");
         assert.equal(request.method, "GET");
         assert.equal(request.headers.get("authorization"), "Bearer synthetic-crm-read-token");
+        if (request.url === "https://api.hubapi.com/account-info/v3/details") return Response.json({ portalId });
+        assert.equal(request.url, "https://api.hubapi.com/crm/v3/objects/contacts/123?properties=email");
+        contactReads++;
         return crmContact ? Response.json(crmContact) : new Response(null, { status: 404 });
       }
       assert.equal(request.url, "https://api.resend.com/emails");
@@ -254,6 +258,8 @@ beforeEach(async () => {
   sentProof = null;
   replyEvidence = false;
   crmContact = null;
+  portalId = 248210928;
+  contactReads = 0;
   transportStatus = "accepted";
   rejectNotifications = false;
   await applySql(`DELETE FROM transactional_email_receipts;
@@ -353,8 +359,7 @@ test("D1 serializes reservations and a claimed dispatch calls only the bound tra
   const recipients = new Map();
   for (const id of ["alpha", "beta"]) recipients.set(id, await prospect(id));
   const approvals = await Promise.all([reserve("alpha"), reserve("beta"), reserve("alpha")]);
-  assert.deepEqual(approvals.map(({ status }) => status).sort(), [201, 409, 409],
-    JSON.stringify(await Promise.all(approvals.map((approval) => approval.clone().json()))));
+  assert.deepEqual(approvals.map(({ status }) => status).sort(), [201, 409, 409]);
   const { outreach_id } = await approvals.find(({ status }) => status === 201).json();
   const winner = await db.prepare("SELECT prospect_id FROM outreach_ledger WHERE outreach_id = ?1").bind(outreach_id).first("prospect_id");
   for (const token of [readToken, execToken, operatorToken]) {
@@ -363,8 +368,7 @@ test("D1 serializes reservations and a claimed dispatch calls only the bound tra
   assert.equal((await outreach("outreach/outcome", { outreach_id, state: "reconciled_not_sent", provider_ref: "synthetic-ref" })).status, 403);
   const result = await Promise.all([1, 2].map(() =>
     outreach("outreach/dispatch", { outreach_id, to: "unapproved@example.test", text: "unapproved" })));
-  assert.deepEqual(result.map(({ status }) => status).sort(), [202, 409],
-    JSON.stringify(await Promise.all(result.map((response) => response.clone().json()))));
+  assert.deepEqual(result.map(({ status }) => status).sort(), [202, 409]);
   assert.deepEqual(dispatches, [{ outreach_id, to: recipients.get(winner), subject: "Approved subject", text: "Approved synthetic draft" }]);
   assert.equal(notifications.length, 0);
   assert.equal(await db.prepare("SELECT state FROM outreach_ledger").first("state"), "accepted");
@@ -587,6 +591,11 @@ test("CRM link review only verifies an exact existing contact and cannot create 
   crmContact = { id: "123", archived: false, properties: { email: "wrong@example.test" } };
   assert.equal((await (await check(operatorToken)).json()).status, "crm_unverified");
   crmContact.properties.email = "sender@example.test";
+  portalId = 248254589;
+  const readsBeforeMismatch = contactReads;
+  assert.equal((await (await check(operatorToken)).json()).status, "ACCOUNT_MISMATCH");
+  assert.equal(contactReads, readsBeforeMismatch);
+  portalId = 248210928;
   assert.equal((await (await check(operatorToken)).json()).status, "link_verified");
   assert.equal(await db.prepare("SELECT count(*) AS total FROM crm_lead_links").first("total"), 1);
 });

@@ -1,0 +1,10 @@
+{
+  "business": "Muffin Data",
+  "mailbox": "hello@muffindata.online",
+  "hubspotPortal": "248210928",
+  "cloudflareAccountId": "ae15894c15258b20de48c9e9c524f21d",
+  "productionWorker": "muffin-data",
+  "productionDatabaseId": "c4f0c33e-e842-4a70-a354-9a54c9434484",
+  "repository": "muffindataonline/Muffin-Data-Online",
+  "environments": ["development", "staging", "production"]
+}
