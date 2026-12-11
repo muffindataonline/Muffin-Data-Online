@@ -909,7 +909,16 @@ test("Only a single inbound dispatch uses the pinned draft and verified Sent evi
   assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "guess-no-email" }, operatorToken)).status, 409);
   assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 409);
   replyEvidence = true;
-  assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 200);
+  const rechecks = await Promise.all(Array.from({ length: 3 }, () => replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)));
+  const reconciled = await Promise.all(rechecks.map(async (response) => {
+    assert.equal(response.status, 200);
+    return response.json();
+  }));
+  assert.equal(reconciled.filter((result) => result.already_reconciled === true).length, 2);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM outreach_audit_log WHERE subject_id=? AND action='hostinger.reply.reconcile'")
+    .bind(reply_id).first('n'), 1);
+  replyEvidence = false;
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 409);
   assert.equal(await db.prepare("SELECT state FROM hostinger_thread_replies").first("state"), "reconciled_sent");
   assert.notEqual((await reserve("alpha")).status, 201);
   assert.equal((await replyPath("dispatch", { reply_id })).status, 409);

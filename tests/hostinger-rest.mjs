@@ -222,6 +222,37 @@ test("Thread reconciliation rejects Sent copies with a changed subject, body or 
   }
 });
 
+test('Written Sent lookup retries an empty index and rejects ambiguous receipts', async () => {
+  const reference = 'reply_written_synthetic1';
+  const thread = { messageId: original.messageId, subject: outbound.subject, text: 'Approved\nreply' };
+  const receipt = { uid: 36, path: 'INBOX.Sent', messageId: '<receipt@example.test>', from: mailbox,
+    to: [{ address: outbound.to }], cc: [], bcc: [], inReplyTo: thread.messageId, subject: thread.subject };
+  const empty = { data: [], pagination: { total: 0 } };
+  const unique = { data: [receipt], pagination: { total: 1 } };
+  const duplicate = { data: [receipt, { ...receipt, uid: 37 }], pagination: { total: 2 } };
+  for (const [pages, expected] of [[[empty, unique], true], [[empty, empty, empty], false], [[duplicate], false]]) {
+    let searches = 0;
+    let textReads = 0;
+    const waits = [];
+    const client = clientWith((url, init) => {
+      if (url.pathname === '/api/v1/me') return identity(mailbox);
+      if (url.pathname.endsWith('/INBOX.Sent/messages/search')) {
+        assert.deepEqual(JSON.parse(init.body), { header: 'In-Reply-To:' + thread.messageId });
+        return Response.json(pages[searches++]);
+      }
+      assert.equal(init.method, 'GET');
+      assert.ok(url.pathname.endsWith('/INBOX.Sent/messages/36/text'));
+      textReads++;
+      return Response.json({ data: { text: 'Approved\r\nreply' } });
+    });
+    assert.equal(await findSentReceipt(client, reference, outbound.to, thread, async (ms) => { waits.push(ms); }),
+      expected ? await sha256(receipt.messageId) : null);
+    assert.equal(searches, pages.length);
+    assert.deepEqual(waits, [500, 1500].slice(0, pages.length - 1));
+    assert.equal(textReads, Number(expected));
+  }
+});
+
 test("Sent evidence requires a unique mailbox copy, one exact recipient and the exact reference", async () => {
   const marker = "Reference: " + outbound.outreach_id;
   for (const mode of ["exact", "copied", "other_recipient", "wrong_marker"]) {

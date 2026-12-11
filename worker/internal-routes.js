@@ -396,6 +396,7 @@ export async function handleInternalRequest(request, env, clock = () => new Date
         if (operation === 'dispatch') result = await dispatchThreadReply(db, env, body.reply_id, now);
         if (operation === 'reconcile') result = await reconcileThreadReply(db, env, body, now);
         if (!result) return json({ ok: false, error: 'reply_preconditions_failed' }, 409);
+        if (result.already_reconciled) return json({ ok: true, ...result });
         await appendAudit(db, {
           actor: workflowId, action: 'hostinger.reply.' + operation, subject_type: 'reply',
           subject_id: result.reply_id, outcome: 'info', detail: { state: result.state },
