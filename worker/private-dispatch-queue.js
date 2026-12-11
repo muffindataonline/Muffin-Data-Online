@@ -1,5 +1,7 @@
 import { validCommercialMessage } from './hostinger-mail.js';
-import { dispatchThreadReply, internalReplyTarget, reserveThreadReply, validMeetingDraft, WRITTEN_REVIEW_PREFIX } from './hostinger-replies.js';
+import { dispatchThreadReply, internalReplyTarget, reserveThreadReply, validMeetingDraft } from './hostinger-replies.js';
+import { checkInboxCrmLink } from './hostinger-intake.js';
+import { writtenReplyOnce, WRITTEN_REVIEW_PREFIX } from './written-reply-once.js';
 import { sha256 } from './mail-http.js';
 import { appendAudit, campaignPhase, EMAIL_DESK_WORKFLOW, reserveSend } from './outreach-governance.js';
 
@@ -35,15 +37,29 @@ export async function approveProspectDraft(db, { prospect_id, recipient, subject
 
 export async function runApprovedDispatch(env, key, dispatchOutreach, clock = () => new Date().toISOString()) {
   if (!authorized(key, env.PRIVATE_DISPATCH_KEY)) return 'unauthorized';
-  const target = internalReplyTarget(env);
-  const sendsEnabled = target ? env.OUTREACH_SENDING_ENABLED === 'false'
-    : env.PRIVATE_DISPATCH_MODE === 'commercial' && env.OUTREACH_SENDING_ENABLED === 'true';
-  if (env.APP_ENV !== 'production' || env.PRIVATE_DISPATCH_ENABLED !== 'true' ||
-      env.OUTREACH_GOVERNANCE_ENABLED !== 'true' || !sendsEnabled ||
+  if (env.APP_ENV !== 'production' || env.OUTREACH_GOVERNANCE_ENABLED !== 'true' ||
       env.HOSTINGER_INBOUND_ENABLED !== 'true' || !env.OUTREACH_TRANSPORT_KEY || !env.OUTREACH_TRANSPORT?.fetch ||
       !env.DB) return 'disabled';
   const db = env.DB;
   const now = clock();
+  if (env.WRITTEN_REPLY_ONCE_TARGET) {
+    const written = writtenReplyOnce(env.WRITTEN_REPLY_ONCE_TARGET, now);
+    if (!written || env.PRIVATE_DISPATCH_MODE !== 'disabled' || env.PRIVATE_DISPATCH_ENABLED !== 'false' ||
+        env.OUTREACH_SENDING_ENABLED !== 'false') return 'disabled';
+    if (!campaignPhase(now).inboundReplyAllowed) return 'closed';
+    if (await checkInboxCrmLink(db, env, written.digest) !== 'link_verified' ||
+        !await reserveThreadReply(db, written.id, now, null, written)) return 'held';
+    const claimTime = clock();
+    const outcome = writtenReplyOnce(env.WRITTEN_REPLY_ONCE_TARGET, claimTime)
+      ? await dispatchThreadReply(db, env, written.id, claimTime, written) : null;
+    await appendAudit(db, { actor: 'private-dispatch', action: 'hostinger.reply.dispatch', subject_type: 'reply',
+      subject_id: written.id, outcome: 'info', detail: { state: outcome?.state ?? 'held' } });
+    return outcome ? 'attempted' : 'held';
+  }
+  const target = internalReplyTarget(env);
+  const sendsEnabled = target ? env.OUTREACH_SENDING_ENABLED === 'false'
+    : env.PRIVATE_DISPATCH_MODE === 'commercial' && env.OUTREACH_SENDING_ENABLED === 'true';
+  if (env.PRIVATE_DISPATCH_ENABLED !== 'true' || !sendsEnabled) return 'disabled';
   const phase = campaignPhase(now);
   if (!phase.inboundReplyAllowed && !phase.coldOutreachAllowed) return 'closed';
 
