@@ -9,6 +9,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { unstable_splitSqlQuery } from "wrangler";
 import { base, fixtures } from "./submission-fixtures.js";
 import { CRM_SNAPSHOT_SQL } from "../worker/outreach-governance.js";
+import { mailboxWindowOpen } from "../worker/hostinger-mail.js";
 import { checkStagingEmailDesk } from "../scripts/ci/check-staging-email-desk.mjs";
 
 const require = createRequire(import.meta.url);
@@ -55,6 +56,7 @@ let transportStatus;
 let rejectNotifications;
 let certRequests = 0;
 let providerSends;
+let sentWindow;
 let inboxRequests;
 let sentProof;
 let crmContact;
@@ -146,7 +148,7 @@ before(async () => {
           },
         };`,
     },
-    bundle: true, format: "esm", write: false, external: ["cloudflare:sockets"],
+    bundle: true, format: "esm", write: false, external: ["cloudflare:sockets", "cloudflare:workers"],
   });
   runtime = new Miniflare(convertV4MiniflareOptions({
     modules: true,
@@ -182,6 +184,9 @@ before(async () => {
         if (request.url === hostingerBase + "/me") {
           return Response.json({ data: { mailboxes: [{ address: "hello@muffindata.online", resourceId: mailbox }] } });
         }
+        if (request.url === hostingerBase + "/mailboxes/" + mailbox + "/folders/INBOX.Sent/messages?page=1&perPage=1&sort=-date") {
+          return Response.json(sentWindow);
+        }
         assert.equal(request.url, hostingerBase + "/mailboxes/" + mailbox + "/send");
         assert.equal(request.method, "POST");
         providerSends.push(await request.json());
@@ -206,6 +211,9 @@ before(async () => {
         assert.equal(request.headers.get("authorization"), "Bearer " + transportProof);
         const payload = await request.json();
         const path = new URL(request.url).pathname;
+          if (path === "/send-window") {
+            return Response.json({ open: await mailboxWindowOpen({ latestSent: async () => sentWindow }, () => Date.parse(clock)) });
+          }
         if (path === "/inbox") {
           inboxRequests.push(payload);
           return Response.json({
@@ -254,6 +262,7 @@ beforeEach(async () => {
   notifications = [];
   dispatches = [];
   providerSends = [];
+  sentWindow = { data: [], pagination: { page: 1, perPage: 1, total: 0, totalPages: 0 } };
   inboxRequests = [];
   sentProof = null;
   replyEvidence = false;
@@ -758,6 +767,41 @@ test('workerd can invoke the named private dispatch RPC without an HTTP route or
   }
 });
 
+test('Private scheduler readiness authenticates both hops and only reads HubSpot portal identity', async () => {
+  const bundle = async entry => (await build({absWorkingDir:cwd, entryPoints:[entry], bundle:true,
+    format:'esm', write:false, external:['cloudflare:workers']})).outputFiles[0].text;
+  const schedulerScript = await bundle('worker/outreach-scheduler.js');
+  const governanceScript = await bundle('worker/private-dispatch.js');
+  let account = 248210928;
+  let reads = 0;
+  const runtime = new Miniflare(convertV4MiniflareOptions({workers:[
+    ...['good', 'bad'].map(name => ({name, modules:true, compatibilityDate:'2025-09-01',
+      script:'export default {async fetch(_,env){return Response.json(await env.SCHEDULER.check())}}',
+      serviceBindings:{SCHEDULER:{name:'scheduler-'+name,entrypoint:'SchedulerReadiness'}}})),
+    ...['good', 'bad'].map(name => ({name:'scheduler-'+name, modules:true, compatibilityDate:'2025-09-01',
+      script:schedulerScript, bindings:{PRIVATE_DISPATCH_KEY:name==='good'?privateKey:'wrong'},
+      serviceBindings:{GOVERNANCE_DISPATCH:{name:'governance',entrypoint:'PrivateDispatch'}}})),
+    {name:'governance', modules:true, compatibilityDate:'2025-09-01', script:governanceScript,
+      bindings:{APP_ENV:'production', PRIVATE_DISPATCH_KEY:privateKey,HUBSPOT_INBOX_READ_TOKEN:'synthetic-read-only'},
+      outboundService:async request=>{
+        assert.equal(request.url,'https://api.hubapi.com/account-info/v3/details');
+        assert.equal(request.method,'GET');
+        assert.equal(request.headers.get('authorization'),'Bearer synthetic-read-only');
+        reads++;
+        return Response.json({portalId:account});
+      }},
+  ]}));
+  try {
+    const check = async name => (await (await runtime.getWorker(name)).fetch('https://synthetic.example.test/')).json();
+    assert.deepEqual(await check('bad'), {scheduler:'unauthorized'});
+    assert.equal(reads,0);
+    assert.deepEqual(await check('good'), {scheduler:'authenticated',hubspot:'portal_verified'});
+    account = 123;
+    assert.deepEqual(await check('good'), {scheduler:'authenticated',hubspot:'ACCOUNT_MISMATCH'});
+    assert.equal(reads,2);
+  } finally {await runtime.dispose();}
+});
+
 test('staging scheduler reaches only the staging RPC and never calls its mock transport', async () => {
   const bundle = await build({ absWorkingDir: cwd, stdin: { resolveDir: cwd, contents: `
     import scheduler from './worker/outreach-scheduler.js';
@@ -770,7 +814,7 @@ test('staging scheduler reaches only the staging RPC and never calls its mock tr
           return result;
         } } });
       return Response.json(result);
-    } };` }, bundle: true, format: 'esm', write: false });
+    } };` }, bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
   const governanceBundle = await build({ absWorkingDir: cwd, entryPoints: ['worker/private-dispatch.js'],
     bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
   let transportCalls = 0;
@@ -803,6 +847,16 @@ test('staging scheduler reaches only the staging RPC and never calls its mock tr
   }
 });
 
+test('Manual Sent five minutes earlier holds an approved reply before reservation', async () => {
+  const reply = await approveReply();
+  sentWindow = {data:[{path:'INBOX.Sent', uid:99, date:new Date(Date.parse(clock)-300000).toISOString(),
+    to:[{address:'another@example.test'}]}], pagination:{page:1, perPage:1, total:1, totalPages:1}};
+  assert.equal(await schedulerRequest(), 'held');
+  assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies WHERE reply_id=?').bind(reply).first('state'), 'approved');
+  assert.equal(dispatches.length, 0);
+  assert.equal(providerSends.length, 0);
+});
+
 test('Private scheduler prioritizes an inbound reply and never retries ambiguous provider acceptance', async () => {
   const replyId = await approveReply();
   const draft = await prepareColdDraft();
@@ -833,6 +887,19 @@ test('Private cold dispatch requires the operator, exact reviewed content and a 
   assert.equal(dispatches.length, 1);
   assert.equal(dispatches[0].text, draft.text);
   await schedulerRequest();
+  assert.equal(dispatches.length, 1);
+});
+
+test('A recent manual send holds cold outreach without consuming its reservation', async () => {
+  const draft = await prepareColdDraft();
+  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
+  sentWindow = {data:[{path:'INBOX.Sent', uid:99, date:new Date(Date.parse(clock)-300000).toISOString()}],
+    pagination:{page:1, perPage:1, total:1, totalPages:1}};
+  assert.equal(await schedulerRequest(), 'held');
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM outreach_ledger').first('n'), 0);
+  assert.equal(dispatches.length, 0);
+  sentWindow.data[0].date = new Date(Date.parse(clock)-3600000).toISOString();
+  assert.equal(await schedulerRequest(), 'attempted');
   assert.equal(dispatches.length, 1);
 });
 

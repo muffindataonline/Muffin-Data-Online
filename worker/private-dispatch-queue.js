@@ -1,6 +1,6 @@
 import { validCommercialMessage } from './hostinger-mail.js';
 import { dispatchThreadReply, internalReplyTarget, reserveThreadReply, validMeetingDraft } from './hostinger-replies.js';
-import { checkInboxCrmLink } from './hostinger-intake.js';
+import { checkInboxCrmLink, requestTransport } from './hostinger-intake.js';
 import { writtenReplyOnce, WRITTEN_REVIEW_PREFIX } from './written-reply-once.js';
 import { sha256 } from './mail-http.js';
 import { appendAudit, campaignPhase, EMAIL_DESK_WORKFLOW, reserveSend } from './outreach-governance.js';
@@ -10,7 +10,7 @@ const draftColumns = `json_array(business_email_norm, email_draft_subject, email
 const idPattern = /^[a-z0-9_.:-]{1,128}$/i;
 const secretPattern = /^[0-9a-f]{64}$/;
 
-function authorized(key, expected) {
+export function authorized(key, expected) {
   if (typeof key !== 'string' || typeof expected !== 'string' ||
       !secretPattern.test(key) || !secretPattern.test(expected)) return false;
   let mismatch = 0;
@@ -35,6 +35,14 @@ export async function approveProspectDraft(db, { prospect_id, recipient, subject
     .bind(prospect_id, await sha256(row.draft), now, row.draft).first();
 }
 
+async function mailboxAllowsReservation(env) {
+  try {
+    return (await requestTransport(env, '/send-window', {})).open === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function runApprovedDispatch(env, key, dispatchOutreach, clock = () => new Date().toISOString()) {
   if (!authorized(key, env.PRIVATE_DISPATCH_KEY)) return 'unauthorized';
   if (env.APP_ENV !== 'production' || env.OUTREACH_GOVERNANCE_ENABLED !== 'true' ||
@@ -47,7 +55,7 @@ export async function runApprovedDispatch(env, key, dispatchOutreach, clock = ()
     if (!written || env.PRIVATE_DISPATCH_MODE !== 'disabled' || env.PRIVATE_DISPATCH_ENABLED !== 'false' ||
         env.OUTREACH_SENDING_ENABLED !== 'false') return 'disabled';
     if (!campaignPhase(now).inboundReplyAllowed) return 'closed';
-    if (await checkInboxCrmLink(db, env, written.digest) !== 'link_verified' ||
+    if (!await mailboxAllowsReservation(env) || await checkInboxCrmLink(db, env, written.digest) !== 'link_verified' ||
         !await reserveThreadReply(db, written.id, now, null, written)) return 'held';
     const claimTime = clock();
     const outcome = writtenReplyOnce(env.WRITTEN_REPLY_ONCE_TARGET, claimTime)
@@ -73,6 +81,7 @@ export async function runApprovedDispatch(env, key, dispatchOutreach, clock = ()
           OR (r.recipient = ?2 AND r.message_digest = ?3 AND substr(r.reply_id, 1, 11) = 'reply_test_'))
       ORDER BY i.received_at, r.inbox_uid LIMIT 10`).bind(now, target?.recipient ?? null, target?.digest ?? null).all();
     for (const reply of results) {
+      if (!await mailboxAllowsReservation(env)) return 'held';
       if (!await reserveThreadReply(db, reply.reply_id, now, target)) continue;
       const outcome = await dispatchThreadReply(db, env, reply.reply_id, clock());
       await appendAudit(db, { actor: 'private-dispatch', action: 'hostinger.reply.dispatch', subject_type: 'reply',
@@ -93,6 +102,7 @@ export async function runApprovedDispatch(env, key, dispatchOutreach, clock = ()
   for (const candidate of results) {
     const [, subject, text] = JSON.parse(candidate.draft);
     if (await sha256(candidate.draft) !== candidate.content_sha256 || !validMeetingDraft(subject, text)) continue;
+    if (!await mailboxAllowsReservation(env)) return 'held';
     const reservation = await reserveSend(db, { prospectId: candidate.prospect_id, workflowId: EMAIL_DESK_WORKFLOW,
       idempotencyKey: `private:${candidate.prospect_id}:${candidate.content_sha256}`, now, reviewedDraft: candidate.draft });
     if (!reservation.reserved) continue;
