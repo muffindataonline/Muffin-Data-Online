@@ -2,6 +2,7 @@ import { campaignPhase, CAMPAIGN, newId, normalizeEmail, verifiedCrmAtWrite, ver
 import { classifyDispatchResult, validCommercialMessage, validContentHash, validMessageId } from "./hostinger-mail.js";
 import { checkInboxCrmLink, requestTransport } from "./hostinger-intake.js";
 import { sha256 } from "./mail-http.js";
+import { matchesWrittenSend, WRITTEN_REVIEW_PREFIX } from './written-reply-once.js';
 
 const LIVE_STATES = "('reserved','sending','accepted','ambiguous','failed','expired')";
 const CLEAR_SUPPRESSIONS = `NOT EXISTS (
@@ -25,7 +26,6 @@ const SIGNATURE = "Best regards,\nKush Soni\nFounder & Managing Director\nMuffin
 // Reply IDs are immutable in D1. This scope survives flag changes and cannot enter the commercial queue.
 const TEST_REPLY_PREFIX = "reply_test_";
 const TEST_REPLY_TEXT = "This is the requested Muffin Data internal gateway test reply.";
-export const WRITTEN_REVIEW_PREFIX = "reply_written_";
 
 async function matchesWrittenReview(env, input) {
   return env.OUTREACH_SENDING_ENABLED === "false" && env.PRIVATE_DISPATCH_ENABLED === "false" &&
@@ -62,11 +62,14 @@ export function validMeetingDraft(subject, text) {
     !/\b(?:buyers?|suppliers?|counterpart(?:y|ies)|datasets?|prices?|pricing|offers?|negotiat(?:e|ion)|introduce|introduction|calendar invitations?|commitments?)\b/i.test(content);
 }
 
-async function hasReviewedReply(db, id, state, testTarget) {
-  if (id.startsWith(WRITTEN_REVIEW_PREFIX)) return false;
+async function hasReviewedReply(db, id, state, testTarget, writtenTarget) {
+  if (id.startsWith(WRITTEN_REVIEW_PREFIX) !== !!writtenTarget) return false;
   if (id.startsWith(TEST_REPLY_PREFIX) !== !!testTarget) return false;
-  const draft = await db.prepare("SELECT subject, body FROM hostinger_thread_replies WHERE reply_id = ?1 AND state = ?2")
+  const draft = await db.prepare("SELECT subject, body, recipient, message_digest FROM hostinger_thread_replies WHERE reply_id = ?1 AND state = ?2")
     .bind(id, state).first();
+  if (writtenTarget) return !!draft && matchesWrittenSend(writtenTarget, {
+    id, recipient: draft.recipient, digest: draft.message_digest, subject: draft.subject, text: draft.body,
+  });
   return !!draft && (testTarget ? draft.body === TEST_REPLY_TEXT : validMeetingDraft(draft.subject, draft.body));
 }
 
@@ -117,8 +120,8 @@ export async function approveThreadReply(db, env, input, now) {
       ...(testing ? [] : [crm.snapshot, crm.hash])).first();
 }
 
-export async function reserveThreadReply(db, id, now, target = null) {
-  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedReply(db, id, "approved", target)) return null;
+export async function reserveThreadReply(db, id, now, target = null, writtenTarget = null) {
+  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedReply(db, id, "approved", target, writtenTarget)) return null;
   const crm = target ? null : await verifiedCrmSnapshot(db, now);
   if (!target && !crm) return null;
   const cutoff = new Date(Date.parse(now) - CAMPAIGN.minIntervalMinutes * 60000).toISOString();
@@ -133,9 +136,9 @@ export async function reserveThreadReply(db, id, now, target = null) {
       ...(target ? [target.recipient, target.digest] : [crm.snapshot, crm.hash])).first();
 }
 
-export async function dispatchThreadReply(db, env, id, now) {
+export async function dispatchThreadReply(db, env, id, now, writtenTarget = null) {
   const target = internalReplyTarget(env);
-  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedReply(db, id, "reserved", target)) return null;
+  if (!opaque(id) || !campaignPhase(now).inboundReplyAllowed || !await hasReviewedReply(db, id, "reserved", target, writtenTarget)) return null;
   const crm = target ? null : await verifiedCrmSnapshot(db, now);
   if (!target && !crm) return null;
   const claim = await db.prepare(`UPDATE hostinger_thread_replies AS r SET state = 'sending', updated_at = ?1
