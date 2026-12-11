@@ -28,6 +28,54 @@ const clientWith = (handler) => createMailClient(env, async (rawUrl, init) => {
 
 const identity = (...mailboxes) => Response.json({ data: { mailboxes } });
 
+test('One-time written transport requires all pins and preserves the approved plain-text body', async () => {
+  let sends = 0;
+  const ref = 'reply_written_synthetic1';
+  const message = { ...outbound, outreach_id: ref, reply: {
+    uid: original.uid, messageId: original.messageId,
+    contentHash: await sha256(JSON.stringify([original.messageId, outbound.to, original.subject, originalBody])),
+  } };
+  const binding = { id: ref, recipient: message.to, digest: await sha256(original.messageId),
+    draftHash: await sha256(JSON.stringify([message.subject, message.text])),
+    expiresAt: new Date(Date.now() + 60_000).toISOString() };
+  const adapter = createTransport(async (url, request) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/v1/me') return identity(mailbox);
+    if (path.endsWith('/INBOX/messages/17/text')) return Response.json({ data: { text: originalBody } });
+    if (path.endsWith('/INBOX/messages/17')) return Response.json({ data: original });
+    if (path.endsWith('/INBOX.Sent/messages/search')) return Response.json({ data: [], pagination: { total: 0 } });
+    assert.ok(path.endsWith('/send'));
+    assert.equal(JSON.parse(request.body).text, message.text);
+    sends++;
+    return new Response(null, { status: 204 });
+  });
+  const send = (input, overrides = {}) => adapter.fetch(new Request('https://outreach-transport.internal/send', {
+    method: 'POST', headers: { authorization: 'Bearer ' + env.OUTREACH_TRANSPORT_KEY }, body: JSON.stringify(input),
+  }), { ...env, OUTREACH_ADAPTER_ENABLED: 'false', WRITTEN_REPLY_ONCE_TARGET: JSON.stringify(binding), ...overrides });
+  assert.equal((await send({ ...message, text: message.text + ' Changed.' })).status, 403);
+  assert.equal((await send({ ...message, outreach_id: 'reply_written_another1' })).status, 403);
+  assert.equal((await send({ ...message, to: 'different@example.test' })).status, 403);
+  assert.equal((await send(message, { OUTREACH_ADAPTER_ENV: 'staging' })).status, 404);
+  assert.equal((await send(message, { OUTREACH_ADAPTER_ENABLED: 'true', WRITTEN_REPLY_ONCE_TARGET: '' })).status, 403);
+  assert.equal(sends, 0);
+  assert.equal((await (await send(message)).json()).status, 'accepted');
+  assert.equal(sends, 1);
+  const sentRow = { uid: 29, path: 'INBOX.Sent', messageId: '<written-sent@example.test>',
+    from: { address: 'hello@muffindata.online' }, to: [{ address: message.to }], inReplyTo: original.messageId, subject: message.subject };
+  const sentClient = clientWith((url, request) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/v1/me') return identity(mailbox);
+    if (path.endsWith('/INBOX.Sent/messages/search')) {
+      assert.deepEqual(JSON.parse(request.body), { header: 'In-Reply-To:' + original.messageId });
+      return Response.json({ data: [sentRow], pagination: { total: 1 } });
+    }
+    assert.ok(path.endsWith('/INBOX.Sent/messages/29/text'));
+    return Response.json({ data: { text: message.text } });
+  });
+  assert.equal(await findSentReceipt(sentClient, ref, message.to, { ...message.reply, subject: message.subject, text: message.text }),
+    await sha256(sentRow.messageId));
+});
+
 test("internal test transport rejects commercial sends and requires the exact recipient and original thread", async () => {
   let providerSends = 0;
   const adapter = createTransport(async (url, request) => {
