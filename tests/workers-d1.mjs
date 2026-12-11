@@ -91,6 +91,13 @@ before(async () => {
         export default {
           async fetch(request, env) {
             const path = new URL(request.url).pathname;
+            if (path === '/synthetic-written-once') {
+              const { target, key, sending = 'false', appEnv = 'production' } = await request.json();
+              const result = await runApprovedDispatch({ ...env, APP_ENV: appEnv, PRIVATE_DISPATCH_ENABLED: 'false',
+                PRIVATE_DISPATCH_MODE: 'disabled', OUTREACH_SENDING_ENABLED: sending,
+                WRITTEN_REPLY_ONCE_TARGET: JSON.stringify(target) }, key, dispatchOutreach, () => '${clock}');
+              return Response.json({ result });
+            }
             if (path === '/synthetic-scheduler') {
               const options = await request.json();
               let result = 'not_called';
@@ -618,7 +625,7 @@ function schedulerRequest(options = {}) {
   }).then((response) => response.json()).then(({ result }) => result);
 }
 
-test('Written review is restricted to the exact source and draft and cannot be dispatched', async () => {
+test('Written approval stays off the scheduler and only the pinned manual dispatch can claim it once', async () => {
   await captureInbox();
   const draft = { ...stagedReply, purpose: 'written_review',
     text: 'Thanks for explaining your preference. I am happy to continue by email.' };
@@ -645,6 +652,21 @@ test('Written review is restricted to the exact source and draft and cannot be d
   assert.equal(await schedulerRequest(), 'idle');
   assert.equal(dispatches.length, 0);
   assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies WHERE reply_id = ?1').bind(reply_id).first('state'), 'approved');
+  const target = { id: reply_id, recipient: 'sender@example.test', digest: draft.message_digest, draftHash: pin,
+    expiresAt: new Date(Date.parse(clock) + 60_000).toISOString() };
+  const manual = (pins = target, options = {}) => runtime.dispatchFetch(origin + '/synthetic-written-once', {
+    method: 'POST', body: JSON.stringify({ target: pins, key: privateKey, ...options }),
+  }).then((r) => r.json()).then(({ result }) => result);
+  assert.equal(await manual(target, { key: '0'.repeat(64) }), 'unauthorized');
+  assert.equal(await manual(target, { appEnv: 'staging' }), 'disabled');
+  assert.equal(await manual(target, { sending: 'true' }), 'disabled');
+  assert.equal(await manual({ ...target, expiresAt: clock }), 'disabled');
+  assert.equal(await manual({ ...target, draftHash: 'a'.repeat(64) }), 'held');
+  const outcomes = await Promise.all(Array.from({ length: 8 }, () => manual()));
+  assert.equal(outcomes.filter((outcome) => outcome === 'attempted').length, 1);
+  assert.equal(await manual(), 'held');
+  assert.deepEqual(dispatches.map(({ outreach_id, to, subject, text }) => ({ outreach_id, to, subject, text })),
+    [{ outreach_id: reply_id, to: target.recipient, subject: draft.subject, text: draft.text }]);
 });
 
 async function prepareColdDraft(id = 'alpha') {

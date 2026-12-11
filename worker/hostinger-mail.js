@@ -1,4 +1,5 @@
 import { readBoundedJson, sha256 } from "./mail-http.js";
+import { WRITTEN_REVIEW_PREFIX } from './written-reply-once.js';
 
 const origin = "https://api.mail.hostinger.com";
 export const commercialSender = "hello@muffindata.online";
@@ -122,6 +123,8 @@ export async function readInboundThread(client, uid, recipient, expectedId) {
 
 export async function hostingerDispatch(client, message) {
   const reference = message.outreach_id;
+  const written = reference.startsWith(WRITTEN_REVIEW_PREFIX);
+  if (written && !message.reply) return { status: 'permanent_rejection', reference, reason: 'inbox_identity_changed' };
   try {
     await client.verifyMailbox();
     if (message.reply) {
@@ -141,7 +144,7 @@ export async function hostingerDispatch(client, message) {
   try {
     const response = await client.send({
       to: [message.to], displayName: "Muffin Data", subject: message.subject,
-      text: sentBody(message.text, reference),
+      text: written ? message.text : sentBody(message.text, reference),
       ...(message.reply ? { inReplyTo: { uid: message.reply.uid, folder: "INBOX" } } : {}),
     });
     if (response.status === 204) return { status: "accepted", reference };
@@ -160,8 +163,10 @@ export async function findSentReceipt(client, reference, recipient, thread) {
   if (typeof reference !== "string" || !referencePattern.test(reference) || typeof recipient !== "string") {
     throw new Error("invalid_reconciliation_request");
   }
+  const written = reference.startsWith(WRITTEN_REVIEW_PREFIX);
+  if (written && !validMessageId(thread?.messageId)) return null;
   await client.verifyMailbox();
-  const sent = await client.sentSearch({ body: marker(reference) });
+  const sent = await client.sentSearch(written ? { header: 'In-Reply-To:' + thread.messageId } : { body: marker(reference) });
   if (!Array.isArray(sent.data) || sent.pagination?.total !== 1 || sent.data.length !== 1) return null;
   const row = sent.data[0];
   if (row.path !== "INBOX.Sent" || !Number.isSafeInteger(row.uid) || row.uid < 1 || !validMessageId(row.messageId) ||
@@ -169,7 +174,8 @@ export async function findSentReceipt(client, reference, recipient, thread) {
       row.to[0].address?.toLowerCase() !== recipient || (row.cc?.length ?? 0) || (row.bcc?.length ?? 0)) return null;
   if (thread && (row.inReplyTo !== thread.messageId || row.subject !== thread.subject)) return null;
   const text = (await client.sentText(row.uid))?.text;
-  if (typeof text !== "string" || text.trimEnd().split(/\r?\n/).at(-1) !== marker(reference)) return null;
-  if (thread && text.replace(/\r\n/g, "\n").trimEnd() !== sentBody(thread.text, reference).replace(/\r\n/g, "\n")) return null;
+  if (typeof text !== "string" || (!written && text.trimEnd().split(/\r?\n/).at(-1) !== marker(reference))) return null;
+  if (thread && text.replace(/\r\n/g, "\n").trimEnd() !==
+      (written ? thread.text.trimEnd() : sentBody(thread.text, reference)).replace(/\r\n/g, "\n")) return null;
   return sha256(row.messageId);
 }
