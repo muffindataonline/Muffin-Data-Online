@@ -53,6 +53,7 @@ let restore;
 let notifications;
 let dispatches;
 let transportStatus;
+let pauseTransport;
 let rejectNotifications;
 let certRequests = 0;
 let providerSends;
@@ -242,6 +243,7 @@ before(async () => {
         }
         assert.equal(path, "/send");
         dispatches.push(payload);
+        if (pauseTransport) await pauseTransport();
         if (transportStatus === "lost_response") return new Response(null, { status: 502 });
         return Response.json({ status: transportStatus, reference: payload.outreach_id,
           reason: { temporary_rejection: "preflight_unavailable", permanent_rejection: "provider_rejected_request" }[transportStatus] });
@@ -261,6 +263,7 @@ after(async () => runtime?.dispose());
 beforeEach(async () => {
   notifications = [];
   dispatches = [];
+  pauseTransport = undefined;
   providerSends = [];
   sentWindow = { data: [], pagination: { page: 1, perPage: 1, total: 0, totalPages: 0 } };
   inboxRequests = [];
@@ -967,6 +970,34 @@ test("An inbound reply and cold outreach cannot both claim the shared rolling-ho
   assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM outreach_ledger").first("n") +
     await db.prepare("SELECT COUNT(*) AS n FROM hostinger_thread_replies WHERE state = 'reserved'").first("n"), 1);
 });
+
+for (const first of ["founder-approved reply", "automated outreach"]) {
+  test("Governed channels exclude each other while the provider handles " + first, { timeout: 15000 }, async () => {
+    const reply_id = await approveReply();
+    await prospect("alpha");
+    const replyFirst = first === "founder-approved reply";
+    const firstClaim = replyFirst ? await replyPath("reserve", { reply_id }) : await reserve("alpha");
+    assert.equal(firstClaim.status, replyFirst ? 200 : 201);
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    pauseTransport = () => {
+      entered.resolve();
+      return release.promise;
+    };
+    const submission = replyFirst ? replyPath("dispatch", { reply_id })
+      : outreach("outreach/dispatch", { outreach_id: (await firstClaim.json()).outreach_id });
+    try {
+      await Promise.race([entered.promise, submission.then(() => assert.fail("Submission returned before transport paused"))]);
+      const contender = replyFirst ? await reserve("alpha") : await replyPath("reserve", { reply_id });
+      assert.equal(contender.status, 409);
+      assert.equal(dispatches.length, 1);
+    } finally {
+      release.resolve();
+    }
+    assert.equal((await submission).status, 202);
+    assert.equal(dispatches.length, 1);
+  });
+}
 
 test("Only a single inbound dispatch uses the pinned draft and verified Sent evidence clears ambiguity", async () => {
   const reply_id = await approveReply();
