@@ -32,8 +32,8 @@ jobs:
         run: npm run test:outreach
       - name: Local Workers and D1 tests
         run: npm run test:workers
-        - name: Isolated founder workspace, CRM and meeting tests
-          run: node --test tests/founder-operations.mjs
+      - name: Isolated founder workspace, CRM and meeting tests
+        run: node --test tests/founder-operations.mjs
       - name: Bundle private Hostinger REST adapter locally
         env:
           WRANGLER_SEND_METRICS: "false"
