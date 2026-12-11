@@ -16,7 +16,7 @@ export function classify(text, hasHistory = false) {
 const questions = {
   supplier: "Could you describe the material at a high level and how you established the rights to license it? Please leave out personal information and confidential samples.",
   buyer: "Could you outline your intended use and the type of material you are seeking? Please leave out personal information and confidential samples.",
-  meeting: "Which dates, times and timezone would work for a discussion with our founder?"
+  meeting: "Would you be available for a founder-led meeting? Please share your preferred date, time and timezone. Reply STOP to opt out."
 };
 const signature = "Best regards,\nKush Soni\nFounder & Managing Director\nMuffin Data\nhttps://muffindata.online";
 export function routineText(kind) {

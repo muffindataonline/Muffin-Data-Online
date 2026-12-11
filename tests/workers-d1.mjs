@@ -10,6 +10,7 @@ import { unstable_splitSqlQuery } from "wrangler";
 import { base, fixtures } from "./submission-fixtures.js";
 import { CRM_SNAPSHOT_SQL } from "../worker/outreach-governance.js";
 import { mailboxWindowOpen } from "../worker/hostinger-mail.js";
+import { prepareReply } from "../ops/replies.mjs";
 import { checkStagingEmailDesk } from "../scripts/ci/check-staging-email-desk.mjs";
 
 const require = createRequire(import.meta.url);
@@ -236,7 +237,7 @@ before(async () => {
         }
         if (path === "/sent-evidence") {
           if (payload.thread) assert.deepEqual(payload.thread, {
-            messageId: sourceMessageId, subject: stagedReply.subject, text: stagedReply.text,
+            messageId: sourceMessageId, subject: stagedReply.subject, text: dispatches.find(d => d.outreach_id === payload.outreach_id)?.text ?? stagedReply.text,
           });
           return Response.json({ proof: (payload.thread ? replyEvidence : sentProof === payload.to) ? "a".repeat(64) : null });
         }
@@ -636,6 +637,27 @@ async function approveReply() {
   assert.equal(approval.status, 200, JSON.stringify(await approval.clone().json()));
   return (await approval.json()).reply_id;
 }
+
+test("Founder meeting candidate passes operator approval, private dispatch and Sent reconciliation", async () => {
+  await captureInbox();
+  await linkReplyEnquiry();
+  const candidate = await prepareReply({
+    folder: "INBOX", uid: 17, messageId: sourceMessageId, thread: sourceMessageId,
+    subject: "Incoming", body: "Could we schedule a meeting?"
+  }, {portal: 248210928, genuine: true, consent: true, lawfulBasis: true, suppressed: false,
+      duplicate: false, reserved: false, historyChecked: true, sourceChecked: true, hold: false});
+  assert.equal(candidate.state, "draft");
+  const approval = await replyPath("approve", { ...stagedReply, text: candidate.text }, operatorToken);
+  assert.equal(approval.status, 200);
+  const {reply_id} = await approval.json();
+  assert.equal(await schedulerRequest(), "attempted");
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].text, candidate.text);
+  replyEvidence = true;
+  assert.equal((await replyPath("reconcile", {reply_id, outcome:"sent"}, operatorToken)).status, 200);
+  assert.equal(await schedulerRequest(), "idle");
+  assert.equal(dispatches.length, 1);
+});
 
 function schedulerRequest(options = {}) {
   return runtime.dispatchFetch(origin + '/synthetic-scheduler', {
