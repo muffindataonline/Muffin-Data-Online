@@ -1,5 +1,5 @@
 import { validCommercialMessage } from './hostinger-mail.js';
-import { dispatchThreadReply, internalReplyTarget, reserveThreadReply, validMeetingDraft } from './hostinger-replies.js';
+import { dispatchThreadReply, internalReplyTarget, reserveThreadReply, validMeetingDraft, WRITTEN_REVIEW_PREFIX } from './hostinger-replies.js';
 import { sha256 } from './mail-http.js';
 import { appendAudit, campaignPhase, EMAIL_DESK_WORKFLOW, reserveSend } from './outreach-governance.js';
 
@@ -52,6 +52,7 @@ export async function runApprovedDispatch(env, key, dispatchOutreach, clock = ()
     const { results } = await db.prepare(`SELECT r.reply_id FROM hostinger_thread_replies r
       JOIN hostinger_inbox_messages i ON i.message_digest = r.message_digest
       WHERE r.state = 'approved' AND julianday(r.approved_at) BETWEEN julianday(?1, '-1 day') AND julianday(?1)
+        AND substr(r.reply_id, 1, ${WRITTEN_REVIEW_PREFIX.length}) <> '${WRITTEN_REVIEW_PREFIX}'
         AND ((?2 IS NULL AND substr(r.reply_id, 1, 11) <> 'reply_test_')
           OR (r.recipient = ?2 AND r.message_digest = ?3 AND substr(r.reply_id, 1, 11) = 'reply_test_'))
       ORDER BY i.received_at, r.inbox_uid LIMIT 10`).bind(now, target?.recipient ?? null, target?.digest ?? null).all();
