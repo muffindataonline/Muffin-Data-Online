@@ -159,15 +159,25 @@ export async function hostingerDispatch(client, message) {
   return { status: "ambiguous", reference, reason: "provider_acceptance_unknown" };
 }
 
-export async function findSentReceipt(client, reference, recipient, thread) {
+export async function findSentReceipt(client, reference, recipient, thread,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) {
   if (typeof reference !== "string" || !referencePattern.test(reference) || typeof recipient !== "string") {
     throw new Error("invalid_reconciliation_request");
   }
   const written = reference.startsWith(WRITTEN_REVIEW_PREFIX);
   if (written && !validMessageId(thread?.messageId)) return null;
   await client.verifyMailbox();
-  const sent = await client.sentSearch(written ? { header: 'In-Reply-To:' + thread.messageId } : { body: marker(reference) });
-  if (!Array.isArray(sent.data) || sent.pagination?.total !== 1 || sent.data.length !== 1) return null;
+  const filter = written ? { header: 'In-Reply-To:' + thread.messageId } : { body: marker(reference) };
+  let sent = await client.sentSearch(filter);
+  if (written) {
+    // Provider acceptance can precede visibility in the Sent search index.
+    for (const delay of [500, 1500]) {
+      if (sent?.pagination?.total !== 0 || !Array.isArray(sent.data) || sent.data.length !== 0) break;
+      await sleep(delay);
+      sent = await client.sentSearch(filter);
+    }
+  }
+  if (!Array.isArray(sent?.data) || sent.pagination?.total !== 1 || sent.data.length !== 1) return null;
   const row = sent.data[0];
   if (row.path !== "INBOX.Sent" || !Number.isSafeInteger(row.uid) || row.uid < 1 || !validMessageId(row.messageId) ||
       row.from?.address?.toLowerCase() !== commercialSender || row.to?.length !== 1 ||
