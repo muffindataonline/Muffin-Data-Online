@@ -59,3 +59,4 @@ for path in /internal/workflow/outreach/reserve /internal/workflow/outreach/disp
 done
 echo "Disabled staging scheduler version $VERSION, zero cron schedules, no provider bindings, dispatch probes HTTP 404"
 echo "version=$VERSION" >> "${GITHUB_OUTPUT:-/dev/null}"
+node --test tests/founder-operations.mjs
