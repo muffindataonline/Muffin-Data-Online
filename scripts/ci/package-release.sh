@@ -22,9 +22,10 @@ npx --no-install wrangler deploy --dry-run --outdir .release/worker --config wra
 # Keep the release artifact entrypoint stable when the source entrypoint changes.
 mv .release/worker/production.js .release/worker/index.js
 npx --no-install wrangler deploy --dry-run --outdir .release/scheduler --config wrangler.outreach-scheduler.jsonc --env staging
+npx --no-install wrangler deploy --dry-run --outdir .release/transport --config wrangler.outreach-transport.jsonc --env staging
 
 # 3. Reproducible tarball (sorted, fixed mtime/owner, gzip without timestamp).
-tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - dist .release/worker .release/scheduler \
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - dist .release/worker .release/scheduler .release/transport \
   | gzip -n -9 > "$OUT/muffinjobs-release.tar.gz"
 SHA256="$(sha256sum "$OUT/muffinjobs-release.tar.gz" | cut -d' ' -f1)"
 echo "$SHA256  muffinjobs-release.tar.gz" > "$OUT/muffinjobs-release.tar.gz.sha256"

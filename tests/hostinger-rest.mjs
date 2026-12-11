@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMailClient, findSentReceipt, hostingerDispatch } from "../worker/hostinger-mail.js";
+import { createMailClient, findSentReceipt, hostingerDispatch, mailboxWindowOpen } from "../worker/hostinger-mail.js";
 import { createTransport } from "../worker/outreach-transport.js";
 import { sha256 } from "../worker/mail-http.js";
 
@@ -16,6 +16,7 @@ const outbound = { outreach_id: "out_synthetic_reference", to: "sender@example.t
 const original = { uid: 17, path: "INBOX", flags: [], subject: "Question", from: { address: outbound.to },
   to: [{ address: mailbox.address }], messageId: "<source@example.test>" };
 const originalBody = "Synthetic inbound enquiry";
+const emptySent = () => Response.json({data: [], pagination: {page: 1, perPage: 1, total: 0, totalPages: 0}});
 
 const clientWith = (handler) => createMailClient(env, async (rawUrl, init) => {
   const url = new URL(rawUrl);
@@ -23,10 +24,66 @@ const clientWith = (handler) => createMailClient(env, async (rawUrl, init) => {
   assert.equal(init.redirect, "manual");
   assert.equal(init.headers.authorization, "Bearer synthetic-only");
   assert.ok(init.signal instanceof AbortSignal);
+  if (url.pathname.endsWith("/INBOX.Sent/messages")) {
+    assert.equal(init.method, "GET");
+    assert.equal(url.search, "?page=1&perPage=1&sort=-date");
+    return emptySent();
+  }
   return handler(url, init);
 }, async () => {});
 
 const identity = (...mailboxes) => Response.json({ data: { mailboxes } });
+
+test("Mailbox-wide rolling hour uses the exact boundary and rejects uncertain Sent evidence", async () => {
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const latest = { path: "INBOX.Sent", uid: 31, date: "" };
+  const page = { data: [latest], pagination: { page: 1, perPage: 1, total: 37, totalPages: 37 } };
+  const client = { latestSent: async () => page };
+  for (const [age, allowed] of [[300000, false], [3599999, false], [3600000, true], [-1000, false]]) {
+    latest.date = new Date(now - age).toISOString();
+    assert.equal(await mailboxWindowOpen(client, () => now), allowed);
+  }
+  latest.date = "missing";
+  await assert.rejects(mailboxWindowOpen(client), /sent_window_unverified/);
+  page.data = [];
+  await assert.rejects(mailboxWindowOpen(client), /sent_window_unverified/);
+});
+
+test("A manual send appearing after reservation blocks the final provider POST", async () => {
+  let attempts = 0;
+  const client = {
+    verifyMailbox: async () => {},
+    latestSent: async () => ({ data: [{uid:11, path:"INBOX.Sent", date:new Date().toISOString()}],
+      pagination:{page:1, perPage:1, total:1, totalPages:1} }),
+    send: async () => { attempts++; return new Response(null,{status:204}); },
+  };
+  assert.equal((await hostingerDispatch(client, outbound)).reason,"rolling_hour");
+  client.latestSent = async () => { throw Error("provider unavailable"); };
+  assert.equal((await hostingerDispatch(client, outbound)).reason,"preflight_unavailable");
+  assert.equal(attempts,0);
+});
+
+test("Manual-send race: a mailbox append during the provider POST misses the last Sent read", async () => {
+  const accepted = [];
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const client = {
+    verifyMailbox: async () => {},
+    latestSent: async () => ({ data: [], pagination: {page:1, perPage:1, total:0, totalPages:0} }),
+    send: async () => {
+      started.resolve();
+      await release.promise;
+      accepted.push("automated");
+      return new Response(null, {status:204});
+    },
+  };
+  const attempt = hostingerDispatch(client, outbound);
+  await started.promise;
+  accepted.push("manual");
+  release.resolve();
+  assert.equal((await attempt).status, "accepted");
+  assert.deepEqual(accepted, ["manual", "automated"]);
+});
 
 test('One-time written transport requires all pins and preserves the approved plain-text body', async () => {
   let sends = 0;
@@ -41,6 +98,7 @@ test('One-time written transport requires all pins and preserves the approved pl
   const adapter = createTransport(async (url, request) => {
     const path = new URL(url).pathname;
     if (path === '/api/v1/me') return identity(mailbox);
+    if (path.endsWith('/INBOX.Sent/messages')) return emptySent();
     if (path.endsWith('/INBOX/messages/17/text')) return Response.json({ data: { text: originalBody } });
     if (path.endsWith('/INBOX/messages/17')) return Response.json({ data: original });
     if (path.endsWith('/INBOX.Sent/messages/search')) return Response.json({ data: [], pagination: { total: 0 } });
@@ -81,6 +139,7 @@ test("internal test transport rejects commercial sends and requires the exact re
   const adapter = createTransport(async (url, request) => {
     const path = new URL(url).pathname;
     if (path === "/api/v1/me") return identity(mailbox);
+    if (path.endsWith('/INBOX.Sent/messages')) return emptySent();
     if (path.endsWith("/INBOX/messages/17/text")) return Response.json({ data: { text: originalBody } });
     if (path.endsWith("/INBOX/messages/17")) return Response.json({ data: original });
     if (path.endsWith("/INBOX.Sent/messages/search")) return Response.json({ data: [], pagination: { total: 0 } });
