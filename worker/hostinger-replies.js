@@ -25,6 +25,16 @@ const SIGNATURE = "Best regards,\nKush Soni\nFounder & Managing Director\nMuffin
 // Reply IDs are immutable in D1. This scope survives flag changes and cannot enter the commercial queue.
 const TEST_REPLY_PREFIX = "reply_test_";
 const TEST_REPLY_TEXT = "This is the requested Muffin Data internal gateway test reply.";
+export const WRITTEN_REVIEW_PREFIX = "reply_written_";
+
+async function matchesWrittenReview(env, input) {
+  return env.OUTREACH_SENDING_ENABLED === "false" && env.PRIVATE_DISPATCH_ENABLED === "false" &&
+    validContentHash(env.WRITTEN_REPLY_REVIEW_MESSAGE_DIGEST) &&
+    input.message_digest === env.WRITTEN_REPLY_REVIEW_MESSAGE_DIGEST &&
+    validContentHash(env.WRITTEN_REPLY_REVIEW_DRAFT_SHA256) &&
+    typeof input.subject === "string" && typeof input.text === "string" &&
+    await sha256(JSON.stringify([input.subject, input.text])) === env.WRITTEN_REPLY_REVIEW_DRAFT_SHA256;
+}
 
 export function internalReplyTarget(env) {
   const recipient = normalizeEmail(env.PRIVATE_DISPATCH_TEST_RECIPIENT);
@@ -53,6 +63,7 @@ export function validMeetingDraft(subject, text) {
 }
 
 async function hasReviewedReply(db, id, state, testTarget) {
+  if (id.startsWith(WRITTEN_REVIEW_PREFIX)) return false;
   if (id.startsWith(TEST_REPLY_PREFIX) !== !!testTarget) return false;
   const draft = await db.prepare("SELECT subject, body FROM hostinger_thread_replies WHERE reply_id = ?1 AND state = ?2")
     .bind(id, state).first();
@@ -73,17 +84,21 @@ export async function retrieveReplyThread(db, env, messageDigest) {
 
 export async function approveThreadReply(db, env, input, now) {
   const testing = input.purpose === "internal_test";
+  const written = input.purpose === "written_review";
   const target = testing ? internalReplyTarget(env) : null;
   if (!validContentHash(input.source_content_hash) || !opaque(input.consent_ref) || !opaque(input.lawful_basis_ref) ||
-      !campaignPhase(now).inboundReplyAllowed || (testing
-        ? !target || input.message_digest !== target.digest
-        : input.purpose !== undefined || !validMeetingDraft(input.subject, input.text))) return null;
+      !campaignPhase(now).inboundReplyAllowed) return null;
+  if (testing) {
+    if (!target || input.message_digest !== target.digest) return null;
+  } else if (written) {
+    if (!await matchesWrittenReview(env, input)) return null;
+  } else if (input.purpose !== undefined || !validMeetingDraft(input.subject, input.text)) return null;
   const original = await retrieveReplyThread(db, env, input.message_digest);
   if (!original || original.answered || original.contentHash !== input.source_content_hash) return null;
   const crm = testing ? null : await verifiedCrmSnapshot(db, now);
   if (testing ? original.recipient !== target.recipient
     : !crm || await checkInboxCrmLink(db, env, input.message_digest) !== "link_verified") return null;
-  const id = newId(testing ? "reply_test" : "reply");
+  const id = newId(testing ? "reply_test" : written ? "reply_written" : "reply");
   const subject = testing ? "Re: " + original.subject.replace(/^Re:\s*/i, "") : input.subject;
   const text = testing ? TEST_REPLY_TEXT : input.text;
   if (!validCommercialMessage({ outreach_id: id, to: original.recipient, subject, text })) return null;

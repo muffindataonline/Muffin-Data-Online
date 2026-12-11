@@ -115,7 +115,12 @@ before(async () => {
               return adapter.fetch(new Request('https://outreach-transport.internal/send', request), env);
             }
             if (request.headers.get('x-test-governance-core') === '1' && path.startsWith('/internal/')) {
-              const testEnv = request.headers.has('x-test-internal-digest') ? {
+              const testEnv = request.headers.has('x-test-written-sha') ? {
+                ...env, OUTREACH_SENDING_ENABLED: request.headers.get('x-test-written-sending') ?? 'false',
+                PRIVATE_DISPATCH_ENABLED: 'false',
+                WRITTEN_REPLY_REVIEW_MESSAGE_DIGEST: request.headers.get('x-test-written-digest'),
+                WRITTEN_REPLY_REVIEW_DRAFT_SHA256: request.headers.get('x-test-written-sha'),
+              } : request.headers.has('x-test-internal-digest') ? {
                 ...env, OUTREACH_SENDING_ENABLED: 'false', PRIVATE_DISPATCH_MODE: 'internal_test',
                 PRIVATE_DISPATCH_TEST_RECIPIENT: 'sender@example.test',
                 PRIVATE_DISPATCH_TEST_MESSAGE_DIGEST: request.headers.get('x-test-internal-digest'),
@@ -612,6 +617,35 @@ function schedulerRequest(options = {}) {
     method: 'POST', body: JSON.stringify({ key: privateKey, ...options }),
   }).then((response) => response.json()).then(({ result }) => result);
 }
+
+test('Written review is restricted to the exact source and draft and cannot be dispatched', async () => {
+  await captureInbox();
+  const draft = { ...stagedReply, purpose: 'written_review',
+    text: 'Thanks for explaining your preference. I am happy to continue by email.' };
+  const pin = createHash('sha256').update(JSON.stringify([draft.subject, draft.text])).digest('hex');
+  const approve = (input, token = operatorToken, options = {}) => runtime.dispatchFetch(origin + '/internal/mail/reply/approve', {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json',
+      'x-test-governance-core': '1', 'x-test-written-digest': options.digest ?? draft.message_digest,
+      'x-test-written-sha': pin, 'x-test-written-sending': options.sending ?? 'false' },
+    body: JSON.stringify(input),
+  });
+  assert.equal((await approve(draft, emailToken)).status, 403);
+  assert.equal((await approve(draft)).status, 409);
+  await linkReplyEnquiry();
+  assert.equal((await replyPath('approve', draft, operatorToken)).status, 409);
+  assert.equal((await approve({ ...draft, text: draft.text + ' Changed.' })).status, 409);
+  assert.equal((await approve(draft, operatorToken, { digest: 'a'.repeat(64) })).status, 409);
+  assert.equal((await approve(draft, operatorToken, { sending: 'true' })).status, 409);
+  const response = await approve(draft);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const { reply_id, state } = await response.json();
+  assert.match(reply_id, /^reply_written_/);
+  assert.equal(state, 'approved');
+  assert.equal((await approve(draft)).status, 409);
+  assert.equal(await schedulerRequest(), 'idle');
+  assert.equal(dispatches.length, 0);
+  assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies WHERE reply_id = ?1').bind(reply_id).first('state'), 'approved');
+});
 
 async function prepareColdDraft(id = 'alpha') {
   const recipient = await prospect(id);
