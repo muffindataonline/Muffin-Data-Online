@@ -1,4 +1,4 @@
-import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, readInboundThread, validCommercialMessage, validContentHash } from "./hostinger-mail.js";
+import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, mailboxWindowOpen, readInboundThread, validCommercialMessage, validContentHash } from "./hostinger-mail.js";
 import { bearerMatches, readBoundedJson, sha256 } from "./mail-http.js";
 import { matchesWrittenSend, writtenReplyOnce, WRITTEN_REVIEW_PREFIX } from './written-reply-once.js';
 
@@ -15,7 +15,7 @@ export function createTransport(requestApi = fetch) {
           typeof testRecipient === "string" && testRecipient !== "" && validContentHash(testDigest);
         const readEnabled = sendingEnabled || testEnabled || written || env.OUTREACH_ADAPTER_READ_ENABLED === "true";
       if (url.origin !== "https://outreach-transport.internal" || request.method !== "POST" ||
-          !["/send", "/inbox", "/inbox-content", "/sent-evidence"].includes(url.pathname) ||
+          !["/send", "/send-window", "/inbox", "/inbox-content", "/sent-evidence"].includes(url.pathname) ||
           env.OUTREACH_ADAPTER_ENV !== "production" ||
             !(url.pathname === "/send" ? sendingEnabled || testEnabled || written : readEnabled)) return new Response(null, { status: 404 });
       if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return new Response(null, { status: 401 });
@@ -23,6 +23,10 @@ export function createTransport(requestApi = fetch) {
       if (!client) return new Response(null, { status: 503 });
       let input;
       try {
+        if (url.pathname === "/send-window") {
+          await client.verifyMailbox();
+          return result({ open: await mailboxWindowOpen(client) });
+        }
         input = (await readBoundedJson(request.body)).parse();
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error();
       } catch {

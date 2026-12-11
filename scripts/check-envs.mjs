@@ -2,6 +2,7 @@
 // CI runs it before every deploy; with --env=<name> it also prints the target it is about to deploy.
 // Exit code 1 on any problem.
 import { unstable_readConfig } from "wrangler";
+import identity from "../shared/business-identity.json" with { type: "json" };
 
 const ENVS = {
   development: { config: "wrangler.dev.jsonc", worker: "muffin-data-dev", hosts: ["dev.muffindata.online"], appEnv: "development" },
@@ -17,6 +18,11 @@ const read = (file, env) => {
 const hostOf = (r) => (typeof r === "string" ? r : r.pattern).replace(/^https?:\/\//, "").split("/")[0].replace(/\*$/, "");
 const configs = Object.fromEntries(Object.entries(ENVS).map(([name, e]) => [name, read(e.config)]));
 const prod = configs.production;
+for (const binding of prod?.d1_databases ?? []) {
+  if (["DB", "muffin_data_db"].includes(binding.binding) && binding.database_id !== identity.productionDatabaseId) {
+    errors.push("ACCOUNT_MISMATCH production D1");
+  }
+}
 const prodDbIds = new Set((prod?.d1_databases || []).map((d) => d.database_id));
 
 for (const [name, e] of Object.entries(ENVS)) {

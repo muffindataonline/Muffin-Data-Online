@@ -28,6 +28,21 @@ W d1 execute DB --remote --config wrangler.staging.jsonc --json --command 'PRAGM
   | jq -e 'length == 1 and .[0].success and .[0].results == []' >/dev/null
 echo 'Staging D1 migration 0010 present, foreign-key violations 0'
 
+# Update only an existing, private staging transport with sending and reads disabled.
+transport=muffin-data-outreach-transport-staging
+verify_transport() {
+  read_settings "$transport" settings | jq -e '
+    .success and (.result.bindings | length == 3)
+    and any(.result.bindings[]; .name == "OUTREACH_ADAPTER_ENV" and .text == "staging")
+    and any(.result.bindings[]; .name == "OUTREACH_ADAPTER_ENABLED" and .text == "false")
+    and any(.result.bindings[]; .name == "OUTREACH_ADAPTER_READ_ENABLED" and .text == "false")' >/dev/null
+  read_settings "$transport" subdomain | jq -e '.success and .result.enabled == false and .result.previews_enabled == false' >/dev/null
+}
+verify_transport
+W deploy .release/transport/outreach-transport.js --no-bundle --config wrangler.outreach-transport.jsonc --env staging
+verify_transport
+node --test --test-name-pattern='Manual-send race|A manual send appearing|Manual Sent five minutes|recent manual send holds' tests/hostinger-rest.mjs tests/workers-d1.mjs
+
 W deploy .release/scheduler/outreach-scheduler.js --no-bundle --config "$config" --env staging
 read_settings "$scheduler" settings | jq -e --arg site "$site" '
   .success and (.result.bindings | length == 2)
