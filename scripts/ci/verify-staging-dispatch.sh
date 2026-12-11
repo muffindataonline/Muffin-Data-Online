@@ -41,7 +41,7 @@ verify_transport() {
 verify_transport
 W deploy .release/transport/outreach-transport.js --no-bundle --config wrangler.outreach-transport.jsonc --env staging
 verify_transport
-node --test --test-name-pattern='Manual-send race|A manual send appearing|Manual Sent five minutes|recent manual send holds' tests/hostinger-rest.mjs tests/workers-d1.mjs
+node --test tests/hostinger-rest.mjs tests/workers-d1.mjs tests/smtp-transport.mjs
 
 W deploy .release/scheduler/outreach-scheduler.js --no-bundle --config "$config" --env staging
 read_settings "$scheduler" settings | jq -e --arg site "$site" '
@@ -59,3 +59,4 @@ for path in /internal/workflow/outreach/reserve /internal/workflow/outreach/disp
 done
 echo "Disabled staging scheduler version $VERSION, zero cron schedules, no provider bindings, dispatch probes HTTP 404"
 echo "version=$VERSION" >> "${GITHUB_OUTPUT:-/dev/null}"
+node --test tests/founder-operations.mjs
