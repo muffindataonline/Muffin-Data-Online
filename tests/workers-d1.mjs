@@ -726,6 +726,23 @@ test('Internal-test mode approves and sends one pinned reply without a commercia
 });
 
 test("PrivateDispatch readiness authenticates callers and isolates production metadata access", async () => {
+  const readinessTables = [
+    "prospect_queue",
+    "outreach_dispatch_approvals",
+    "outreach_ledger",
+    "outreach_send_gate",
+    "hostinger_thread_replies",
+    "outreach_audit_log",
+  ];
+  let readinessDb;
+  const sideEffectSnapshot = async () => {
+    const snapshot = {};
+    for (const table of readinessTables) {
+      snapshot[table] = (await readinessDb.prepare("SELECT * FROM " + table).all()).results;
+    }
+    snapshot.mutationEvents = (await readinessDb.prepare("SELECT * FROM d1_mutation_events ORDER BY id").all()).results;
+    return snapshot;
+  };
   const callerBundle = await build({ absWorkingDir: cwd, stdin: { resolveDir: cwd, contents: `
     export default { async fetch(request, env) {
       const { target, key } = await request.json();
@@ -773,6 +790,7 @@ test("PrivateDispatch readiness authenticates callers and isolates production me
     ].map(([name, appEnv, includeServerKey]) => ({
       name, modules: true, compatibilityDate: "2025-09-01", script: privateBundle.outputFiles[0].text,
       bindings: bindings(appEnv, includeServerKey),
+      d1Databases: { DB: "synthetic-readiness-side-effects" },
       serviceBindings: {
         OUTREACH_TRANSPORT: async () => {
           transportCalls++;
@@ -782,6 +800,24 @@ test("PrivateDispatch readiness authenticates callers and isolates production me
       ...(appEnv === "production" ? { outboundService: outboundMock } : {}),
     })),
   ] }));
+  readinessDb = await readinessRuntime.getD1Database("DB", "readiness-production");
+  await readinessDb.prepare("CREATE TABLE d1_mutation_events (id INTEGER PRIMARY KEY AUTOINCREMENT, table_name TEXT, operation TEXT)").run();
+  for (const table of readinessTables) {
+    const key = table === "outreach_send_gate" ? "gate_id" :
+      table === "prospect_queue" ? "prospect_id" :
+        table === "outreach_dispatch_approvals" ? "approval_id" :
+          table === "outreach_ledger" ? "outreach_id" :
+            table === "hostinger_thread_replies" ? "reply_id" : "audit_id";
+    await readinessDb.prepare(`CREATE TABLE ${table} (${key} TEXT PRIMARY KEY, payload TEXT, last_send_at TEXT, last_outreach_id TEXT)`).run();
+    for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+      const event = operation.toLowerCase();
+      await readinessDb.prepare(`CREATE TRIGGER ${table}_${event}_monitor AFTER ${operation} ON ${table}
+        BEGIN INSERT INTO d1_mutation_events (table_name, operation) VALUES ('${table}', '${event}'); END`).run();
+    }
+  }
+  await readinessDb.prepare("INSERT INTO outreach_send_gate (gate_id, last_send_at) VALUES ('1', NULL)").run();
+  await readinessDb.prepare("DELETE FROM d1_mutation_events").run();
+  const beforeSideEffects = await sideEffectSnapshot();
   try {
     const caller = await readinessRuntime.getWorker("readiness-caller");
     const check = async (target, key) => {
@@ -818,6 +854,16 @@ test("PrivateDispatch readiness authenticates callers and isolates production me
     assert.equal((await runtime.dispatchFetch(origin + "/internal/private-dispatch/checkReadiness", {
       method: "POST", headers: { authorization: "Bearer " + emailToken },
     })).status, 404);
+    assert.deepEqual(await sideEffectSnapshot(), beforeSideEffects,
+      "authorized, unauthorized, repeated, or concurrent readiness calls changed D1 or queue state");
+
+    await readinessDb.prepare("UPDATE outreach_send_gate SET last_send_at = ?1 WHERE gate_id = '1'")
+      .bind(clock).run();
+    const afterPositiveControl = await sideEffectSnapshot();
+    assert.notDeepEqual(afterPositiveControl, beforeSideEffects,
+      "positive control did not prove the side-effect instrumentation detects a D1 write");
+    assert.deepEqual(afterPositiveControl.mutationEvents.map(({ table_name, operation }) => ({ table_name, operation })),
+      [{ table_name: "outreach_send_gate", operation: "update" }]);
   } finally {
     await readinessRuntime.dispose();
   }
