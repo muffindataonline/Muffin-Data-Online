@@ -95,8 +95,8 @@ jobs:
           NODE
       - name: Deploy the same bundle to the private isolated Worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.DIAGNOSTIC_STAGING_CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.DIAGNOSTIC_STAGING_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.DIAGNOSTIC_STAGING_CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.DIAGNOSTIC_STAGING_CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
           EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           set -euo pipefail
