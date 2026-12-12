@@ -94,7 +94,10 @@ export async function verifyHubSpotPortal(token) {
       return "crm_unverified";
     }
     const details = (await readBoundedJson(account.body)).parse();
-    if (String(details?.portalId) === identity.hubspotPortal) return "portal_verified";
+    const portalId = details && typeof details === "object" && !Array.isArray(details) ? details.portalId : null;
+    if (!(typeof portalId === "number" && Number.isSafeInteger(portalId) && portalId > 0) &&
+        !(typeof portalId === "string" && /^[1-9]\d*$/.test(portalId))) return "crm_unverified";
+    if (String(portalId) === identity.hubspotPortal) return "portal_verified";
     console.warn("ACCOUNT_MISMATCH HubSpot");
     return "ACCOUNT_MISMATCH";
   } catch {
