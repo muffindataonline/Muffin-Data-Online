@@ -82,6 +82,28 @@ export async function getSentProof(db, env, outreachId) {
   return typeof proof === "string" && digest.test(proof) ? "hostinger-sent-" + proof : null;
 }
 
+export async function verifyHubSpotPortal(token) {
+  if (typeof token !== "string" || !token || /[\s\x00-\x1f\x7f]/.test(token)) return "crm_unverified";
+  try {
+    const account = await fetch("https://api.hubapi.com/account-info/v3/details", {
+      redirect: "manual", signal: AbortSignal.timeout(4500), headers: { authorization: "Bearer " + token },
+    });
+    if (account.status !== 200) {
+      await account.body?.cancel();
+      return "crm_unverified";
+    }
+    const details = (await readBoundedJson(account.body)).parse();
+    const portalId = details && typeof details === "object" && !Array.isArray(details) ? details.portalId : null;
+    if (!(typeof portalId === "number" && Number.isSafeInteger(portalId) && portalId > 0) &&
+        !(typeof portalId === "string" && /^[1-9]\d*$/.test(portalId))) return "crm_unverified";
+    if (String(portalId) === "248210928") return "portal_verified";
+    console.warn("ACCOUNT_MISMATCH HubSpot");
+    return "ACCOUNT_MISMATCH";
+  } catch {
+    return "crm_unverified";
+  }
+}
+
 export async function checkInboxCrmLink(db, env, messageDigest) {
   if (typeof messageDigest !== "string" || !digest.test(messageDigest)) return "invalid_message";
   const row = await db.prepare(`SELECT i.sender_email, c.hubspot_contact_id

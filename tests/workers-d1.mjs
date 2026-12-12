@@ -10,6 +10,7 @@ import { unstable_splitSqlQuery } from "wrangler";
 import { base, fixtures } from "./submission-fixtures.js";
 import { CRM_SNAPSHOT_SQL } from "../worker/outreach-governance.js";
 import { checkStagingEmailDesk } from "../scripts/ci/check-staging-email-desk.mjs";
+import { verifyHubSpotPortal } from "../worker/hostinger-intake.js";
 
 const require = createRequire(import.meta.url);
 const requireWrangler = createRequire(require.resolve("wrangler"));
@@ -722,6 +723,231 @@ test('Internal-test mode approves and sends one pinned reply without a commercia
   assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM outreach_ledger').first('n'), 0);
   assert.equal(await schedulerRequest(testMode), 'idle');
   assert.equal(dispatches.length, 1);
+});
+
+test("PrivateDispatch readiness authenticates callers and isolates production metadata access", async () => {
+  const readinessTables = [
+    "prospect_queue",
+    "outreach_dispatch_approvals",
+    "outreach_ledger",
+    "outreach_send_gate",
+    "hostinger_thread_replies",
+    "outreach_audit_log",
+  ];
+  let readinessDb;
+  const sideEffectSnapshot = async () => {
+    const snapshot = {};
+    for (const table of readinessTables) {
+      snapshot[table] = (await readinessDb.prepare("SELECT * FROM " + table).all()).results;
+    }
+    snapshot.mutationEvents = (await readinessDb.prepare("SELECT * FROM d1_mutation_events ORDER BY id").all()).results;
+    return snapshot;
+  };
+  const callerBundle = await build({ absWorkingDir: cwd, stdin: { resolveDir: cwd, contents: `
+    export default { async fetch(request, env) {
+      const { target, key } = await request.json();
+      return Response.json(await env[target].checkReadiness(key));
+    } };` }, bundle: true, format: "esm", write: false });
+  const privateBundle = await build({ absWorkingDir: cwd, entryPoints: ["worker/private-dispatch.js"],
+    bundle: true, format: "esm", write: false, external: ["cloudflare:workers"] });
+  const productionToken = "synthetic-readiness-hubspot-token";
+  const metadataUrl = "https://api.hubapi.com/account-info/v3/details";
+  const outboundUrls = [];
+  let transportCalls = 0;
+  const privateBinding = (name) => ({ name, entrypoint: "PrivateDispatch" });
+  const outboundMock = async (request) => {
+    outboundUrls.push(request.url);
+    assert.equal(request.url, metadataUrl);
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.get("authorization"), "Bearer " + productionToken);
+    return Response.json({ portalId: 248210928 });
+  };
+  const bindings = (appEnv, includeServerKey = true) => ({
+    APP_ENV: appEnv,
+    ...(includeServerKey ? { PRIVATE_DISPATCH_KEY: privateKey } : {}),
+    ...(appEnv === "production" ? { HUBSPOT_INBOX_READ_TOKEN: productionToken } : {}),
+    OUTREACH_TRANSPORT_KEY: "synthetic-readiness-transport-key",
+    PRIVATE_DISPATCH_ENABLED: "false",
+    PRIVATE_DISPATCH_MODE: "disabled",
+    OUTREACH_SENDING_ENABLED: "false",
+    OUTREACH_GOVERNANCE_ENABLED: "false",
+    HOSTINGER_INBOUND_ENABLED: "false",
+  });
+  const readinessRuntime = new Miniflare(convertV4MiniflareOptions({ workers: [
+    { name: "readiness-caller", modules: true, compatibilityDate: "2025-09-01",
+      script: callerBundle.outputFiles[0].text,
+      serviceBindings: {
+        production: privateBinding("readiness-production"),
+        missingServerKey: privateBinding("readiness-missing-key"),
+        development: privateBinding("readiness-development"),
+        staging: privateBinding("readiness-staging"),
+      } },
+    ...[
+      ["readiness-production", "production", true],
+      ["readiness-missing-key", "production", false],
+      ["readiness-development", "development", true],
+      ["readiness-staging", "staging", true],
+    ].map(([name, appEnv, includeServerKey]) => ({
+      name, modules: true, compatibilityDate: "2025-09-01", script: privateBundle.outputFiles[0].text,
+      bindings: bindings(appEnv, includeServerKey),
+      d1Databases: { DB: "synthetic-readiness-side-effects" },
+      serviceBindings: {
+        OUTREACH_TRANSPORT: async () => {
+          transportCalls++;
+          return new Response(null, { status: 502 });
+        },
+      },
+      ...(appEnv === "production" ? { outboundService: outboundMock } : {}),
+    })),
+  ] }));
+  readinessDb = await readinessRuntime.getD1Database("DB", "readiness-production");
+  await readinessDb.prepare("CREATE TABLE d1_mutation_events (id INTEGER PRIMARY KEY AUTOINCREMENT, table_name TEXT, operation TEXT)").run();
+  for (const table of readinessTables) {
+    const key = table === "outreach_send_gate" ? "gate_id" :
+      table === "prospect_queue" ? "prospect_id" :
+        table === "outreach_dispatch_approvals" ? "approval_id" :
+          table === "outreach_ledger" ? "outreach_id" :
+            table === "hostinger_thread_replies" ? "reply_id" : "audit_id";
+    await readinessDb.prepare(`CREATE TABLE ${table} (${key} TEXT PRIMARY KEY, payload TEXT, last_send_at TEXT, last_outreach_id TEXT)`).run();
+    for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+      const event = operation.toLowerCase();
+      await readinessDb.prepare(`CREATE TRIGGER ${table}_${event}_monitor AFTER ${operation} ON ${table}
+        BEGIN INSERT INTO d1_mutation_events (table_name, operation) VALUES ('${table}', '${event}'); END`).run();
+    }
+  }
+  await readinessDb.prepare("INSERT INTO outreach_send_gate (gate_id, last_send_at) VALUES ('1', NULL)").run();
+  await readinessDb.prepare("DELETE FROM d1_mutation_events").run();
+  const beforeSideEffects = await sideEffectSnapshot();
+  try {
+    const caller = await readinessRuntime.getWorker("readiness-caller");
+    const check = async (target, key) => {
+      const response = await caller.fetch("https://synthetic.example.test/check", {
+        method: "POST", body: JSON.stringify({ target, key }),
+      });
+      return response.json();
+    };
+    for (const [target, key] of [
+      ["production", undefined],
+      ["production", ""],
+      ["production", "ee".repeat(32)],
+      ["missingServerKey", privateKey],
+    ]) {
+      assert.deepEqual(await check(target, key), { scheduler: "unauthorized" });
+    }
+    assert.equal(outboundUrls.length, 0);
+
+    assert.deepEqual(await check("production", privateKey),
+      { scheduler: "authenticated", hubspot: "portal_verified" });
+    assert.equal(outboundUrls.length, 1);
+    assert.deepEqual(await check("development", privateKey),
+      { scheduler: "authenticated", hubspot: "nonproduction" });
+    assert.deepEqual(await check("staging", privateKey),
+      { scheduler: "authenticated", hubspot: "nonproduction" });
+    assert.equal(outboundUrls.length, 1);
+
+    const repeated = await Promise.all(Array.from({ length: 5 }, () => check("production", privateKey)));
+    assert.ok(repeated.every((result) =>
+      result.scheduler === "authenticated" && result.hubspot === "portal_verified"));
+    assert.equal(outboundUrls.length, 6);
+    assert.equal(transportCalls, 0);
+    assert.ok(outboundUrls.every((url) => url === metadataUrl));
+    assert.equal((await runtime.dispatchFetch(origin + "/internal/private-dispatch/checkReadiness", {
+      method: "POST", headers: { authorization: "Bearer " + emailToken },
+    })).status, 404);
+    assert.deepEqual(await sideEffectSnapshot(), beforeSideEffects,
+      "authorized, unauthorized, repeated, or concurrent readiness calls changed D1 or queue state");
+
+    await readinessDb.prepare("UPDATE outreach_send_gate SET last_send_at = ?1 WHERE gate_id = '1'")
+      .bind(clock).run();
+    const afterPositiveControl = await sideEffectSnapshot();
+    assert.notDeepEqual(afterPositiveControl, beforeSideEffects,
+      "positive control did not prove the side-effect instrumentation detects a D1 write");
+    assert.deepEqual(afterPositiveControl.mutationEvents.map(({ table_name, operation }) => ({ table_name, operation })),
+      [{ table_name: "outreach_send_gate", operation: "update" }]);
+  } finally {
+    await readinessRuntime.dispose();
+  }
+});
+
+test("HubSpot identity checks distinguish unknown identity from a confirmed different portal", async () => {
+  const token = (label) => "synthetic-hubspot-" + label + "-CANARY";
+  const fixtures = new Map([
+    [token("match"), () => Response.json({ portalId: 248210928 })],
+    [token("string-match"), () => Response.json({ portalId: "248210928" })],
+    [token("known-wrong"), () => Response.json({ portalId: 248254589 })],
+    [token("other-wrong"), () => Response.json({ portalId: 987654321 })],
+    [token("no-id"), () => Response.json({})],
+    [token("null-id"), () => Response.json({ portalId: null })],
+    [token("empty-id"), () => Response.json({ portalId: "" })],
+    [token("bad-id"), () => Response.json({ portalId: "not-an-id" })],
+    [token("array"), () => Response.json([{ portalId: 248210928 }])],
+    [token("bad-json"), () => new Response("{")],
+    [token("no-body"), () => new Response(null)],
+    [token("oversized"), () => new Response("x".repeat(65_537))],
+    ...[301, 302, 401, 403, 429, 500, 503].map((status) =>
+      [token("status-" + status), () => new Response(null, {
+        status, headers: status === 302 ? { location: "https://untrusted.example.test/" } : undefined,
+      })]),
+    [token("network"), () => { throw new Error("synthetic network failure"); }],
+    [token("timeout"), ({ signal }) => new Promise((_, reject) => {
+      if (signal.aborted) reject(new Error("synthetic timeout"));
+      else signal.addEventListener("abort", () => reject(new Error("synthetic timeout")), { once: true });
+    })],
+  ]);
+  const requests = [];
+  const logs = [];
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  globalThis.fetch = async (input, init) => {
+    const authorization = new Headers(init.headers).get("authorization");
+    const request = {
+      url: String(input), method: init.method ?? "GET", redirect: init.redirect,
+      authorization, signal: init.signal,
+    };
+    requests.push(request);
+    const credential = authorization?.replace(/^Bearer /, "");
+    const response = fixtures.get(credential);
+    if (!response) throw new Error("unmapped synthetic credential");
+    return response(init);
+  };
+  console.warn = (...values) => logs.push(values.map(String).join(" "));
+  try {
+    assert.equal(await verifyHubSpotPortal(undefined), "crm_unverified");
+    assert.equal(await verifyHubSpotPortal(""), "crm_unverified");
+    assert.equal(await verifyHubSpotPortal("invalid token"), "crm_unverified");
+    assert.equal(requests.length, 0);
+
+    assert.equal(await verifyHubSpotPortal(token("match")), "portal_verified");
+    assert.equal(await verifyHubSpotPortal(token("string-match")), "portal_verified");
+    assert.equal(await verifyHubSpotPortal(token("known-wrong")), "ACCOUNT_MISMATCH");
+    assert.equal(await verifyHubSpotPortal(token("other-wrong")), "ACCOUNT_MISMATCH");
+
+    for (const label of [
+      "no-id", "null-id", "empty-id", "bad-id", "array", "bad-json", "no-body", "oversized",
+      "status-301", "status-302", "status-401", "status-403", "status-429", "status-500", "status-503",
+      "network", "timeout",
+    ]) {
+      assert.equal(await verifyHubSpotPortal(token(label)), "crm_unverified", label);
+    }
+
+    assert.equal(requests.length, 4 + 17);
+    assert.ok(requests.every(({ url, method, redirect }) =>
+      url === "https://api.hubapi.com/account-info/v3/details" && method === "GET" && redirect === "manual"));
+    assert.ok(requests.every(({ authorization }) => authorization?.startsWith("Bearer synthetic-hubspot-")));
+    assert.equal(requests.filter(({ url }) => url.includes("/crm/v3/objects/")).length, 0);
+    const timeoutRequest = requests.find(({ authorization }) => authorization === "Bearer " + token("timeout"));
+    assert.ok(timeoutRequest?.signal instanceof AbortSignal);
+    assert.equal(timeoutRequest.signal.aborted, true);
+
+    const visible = JSON.stringify({ results: [
+      "portal_verified", "ACCOUNT_MISMATCH", "crm_unverified",
+    ], logs });
+    assert.ok(!visible.includes("synthetic-hubspot-"));
+    assert.ok(!visible.includes(privateKey));
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
 });
 
 test('workerd can invoke the named private dispatch RPC without an HTTP route or Access token', async () => {

@@ -10,7 +10,7 @@ const draftColumns = `json_array(business_email_norm, email_draft_subject, email
 const idPattern = /^[a-z0-9_.:-]{1,128}$/i;
 const secretPattern = /^[0-9a-f]{64}$/;
 
-function authorized(key, expected) {
+export function authorized(key, expected) {
   if (typeof key !== 'string' || typeof expected !== 'string' ||
       !secretPattern.test(key) || !secretPattern.test(expected)) return false;
   let mismatch = 0;
