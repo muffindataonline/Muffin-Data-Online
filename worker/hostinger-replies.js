@@ -1,3 +1,4 @@
+import { controlledDraft, requestsStop } from "./meeting-template.js";
 import { campaignPhase, CAMPAIGN, newId, normalizeEmail, verifiedCrmAtWrite, verifiedCrmSnapshot } from "./outreach-governance.js";
 import { classifyDispatchResult, validCommercialMessage, validContentHash, validMessageId } from "./hostinger-mail.js";
 import { checkInboxCrmLink, requestTransport } from "./hostinger-intake.js";
@@ -55,9 +56,10 @@ export async function retrieveReplyThread(db, env, messageDigest) {
 
 export async function approveThreadReply(db, env, input, now) {
   if (!validContentHash(input.source_content_hash) || !opaque(input.consent_ref) || !opaque(input.lawful_basis_ref) ||
+      input.consent_ref === input.lawful_basis_ref || !controlledDraft(input.subject, input.text, now) ||
       !campaignPhase(now).inboundReplyAllowed || !validMeetingDraft(input.subject, input.text)) return null;
   const original = await retrieveReplyThread(db, env, input.message_digest);
-  if (!original || original.answered || original.contentHash !== input.source_content_hash) return null;
+  if (!original || original.uid === 54 || requestsStop(original.text) || original.answered || original.contentHash !== input.source_content_hash) return null;
   const crm = await verifiedCrmSnapshot(db, now);
   if (!crm || await checkInboxCrmLink(db, env, input.message_digest) !== "link_verified") return null;
   const id = newId("reply");
@@ -145,4 +147,23 @@ export async function reconcileThreadReply(db, env, { reply_id, outcome, evidenc
   return db.prepare(`UPDATE hostinger_thread_replies SET state = 'reconciled_sent', proof = ?1, updated_at = ?2
     WHERE reply_id = ?3 AND updated_at <= ?2 AND state IN ('sending','accepted','ambiguous')
     RETURNING reply_id, state`).bind(proof, now, reply_id).first();
+}
+
+// The adapter calls back after its last Sent read. Only one matching claim can consume the proof.
+export async function consumeReply(db, message, now) {
+  if (!validCommercialMessage(message) || !message.reply || message.reply.uid === 54 ||
+      !controlledDraft(message.subject, message.text, now) || !campaignPhase(now).inboundReplyAllowed) return false;
+  const crm = await verifiedCrmSnapshot(db, now);
+  if (!crm) return false;
+  const result = await db.prepare(`UPDATE hostinger_thread_replies AS r SET proof='post_claimed', updated_at=?1
+    WHERE reply_id=?2 AND state='sending' AND proof IS NULL AND updated_at<=?1 AND expires_at>?1
+      AND recipient=?3 COLLATE BINARY AND subject=?4 AND body=?5 AND inbox_uid=?6
+      AND source_message_id=?7 AND source_content_hash=?8 AND message_digest=?9
+      AND ${freshApproval} AND ${CLEAR_SUPPRESSIONS} AND ${SOURCE_CURRENT} AND ${GENUINE_ENQUIRY}
+      ${verifiedCrmAtWrite("?10", "?11")}
+      AND EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id=1 AND last_outreach_id=?2)
+    RETURNING reply_id`).bind(now, message.outreach_id, message.to, message.subject, message.text,
+      message.reply.uid, message.reply.messageId, message.reply.contentHash, await sha256(message.reply.messageId),
+      crm.snapshot, crm.hash).first();
+  return result?.reply_id === message.outreach_id;
 }

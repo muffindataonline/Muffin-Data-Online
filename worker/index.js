@@ -5,17 +5,16 @@
  *  • 301-redirects http, apex, trailing-slash and retired URLs to the canonical
  *    https://www.muffindata.online URL in one hop (shared/canonical.js)
  *  • POST /api/submissions/:kind  kind = sell | evaluation | partner | ai-developer | contact
- *        → validate (shared Zod schema), store in D1, email the team + acknowledgement
+ *        → validate (shared Zod schema), store in D1 only
  *  • GET  /api/health
  *  • Any other /api/* path (incl. retired calculator/quote endpoints) → 410 Gone
  *
  *  Security: same-origin check, JSON-only, body size limit, honeypot field,
  *  per-IP rate limiting (hashed IPs), server-side validation shared with the
- *  front end, HTML-escaped emails, parameterised SQL.
+ *  front end, parameterised SQL.
  */
 import { FORMS } from "../shared/schemas";
 import { canonicalRedirect, SITE_HOSTS } from "../shared/canonical";
-import { sendMail, layout, table, textTable, esc } from "./email";
 
 import { handleInternalRequest } from "./internal-routes.js";
 import { receiveResendEvent } from "./resend-events.js";
@@ -90,32 +89,7 @@ async function readBody(req) {
   catch { return { ok: false, res: json({ ok: false, error: "Invalid request." }, 400) }; }
 }
 
-/** Human labels for the team notification email. */
-const LABELS = {
-  fullName: "Name", designation: "Designation", email: "Email", phone: "Phone", company: "Company", website: "Website",
-  country: "Country", stateRegion: "State / region", industry: "Industry", businessDomain: "Business domain", employees: "Employees",
-  yearsInOperation: "Years in operation", dataTypes: "Data types", description: "Description", volume: "Volume", dateRange: "Date range",
-  formats: "Formats", updateFrequency: "Update frequency", generationMethod: "How generated / collected", ownsData: "Owned by organisation?",
-  authorityToSell: "Authority to sell / license?", personalInfo: "Contains personal info?", confidentialThirdParty: "Confidential / third-party info?",
-  previouslyLicensed: "Previously licensed / sold?", contractualRestrictions: "Contractual restrictions?", availableExclusively: "Available exclusively?",
-  exclusivityInterest: "Interest in 24-month exclusivity", commercialArrangement: "Preferred arrangement", documentationLinks: "Documentation links",
-  comments: "Comments", dataCategory: "Data category", period: "Data period", format: "Format", rightsConfirmation: "Rights & ownership",
-  existingLicensing: "Existing licensing", preferredContact: "Preferred contact", organisation: "Organisation", contactPerson: "Contact person",
-  partnerCategory: "Partner category", sourcingCapability: "Sourcing capability", collectionCapacity: "Collection capacity", modalities: "Modalities",
-  languages: "Languages", qualityAssurance: "Quality assurance", consentRightsProcesses: "Consent & rights processes", securityMeasures: "Security measures",
-  experience: "Experience", additional: "Additional info", role: "Role", domains: "Domains", requirements: "Requirements", timeline: "Timeline",
-  licensingModel: "Licensing model", topic: "Topic", message: "Message",
-};
 const SKIP = new Set(["consent", "submissionTerms", "companyFax"]);
-
-const ACK = {
-  sell: { subject: "We've received your data submission — Muffin Data", body: (d) => `We've received your submission about data held by <strong>${esc(d.company)}</strong>. Our team will review it and contact you, usually within two business days, about next steps.` },
-  evaluation: { subject: "We've received your evaluation request — Muffin Data", body: (d) => `We've received your request to evaluate data held by <strong>${esc(d.company)}</strong>. A member of our team will review it individually and contact you by ${esc(d.preferredContact.toLowerCase())}.` },
-  partner: { subject: "We've received your partner application — Muffin Data", body: (d) => `Thank you for applying to partner with Muffin Data on behalf of <strong>${esc(d.organisation)}</strong>. We review applications individually and will be in touch if there's a fit.` },
-  "ai-developer": { subject: "We've received your dataset requirements — Muffin Data", body: (d) => `Thank you for sharing the dataset requirements of <strong>${esc(d.organisation)}</strong>. We'll review them and come back to you with an honest view of what we can support.` },
-  contact: { subject: "We've received your message — Muffin Data", body: (d) => `We've received your message about <strong>${esc(d.topic.toLowerCase())}</strong> and aim to reply within two business days.` },
-};
-const NOT_AN_AGREEMENT = `<p style="font-size:13px;line-height:1.6;color:#707070">Please don't send any datasets or personal data by email. Submitting an enquiry does not constitute a sale, purchase commitment, licence or exclusivity agreement; any purchase is confirmed only by a written agreement signed by both parties.</p>`;
 
 async function handleSubmission(kind, req, env) {
   const form = FORMS[kind];
@@ -149,34 +123,7 @@ async function handleSubmission(kind, req, env) {
   }
   if (insert?.meta?.changes !== 1) throw new Error("submission_write_unconfirmed");
 
-  const rows = [["Reference", id], ["Form", form.label], ...Object.entries(payload).map(([k, v]) => [LABELS[k] ?? k, v])];
-  const first = (name || "there").split(" ")[0];
-  const ack = ACK[kind];
-  const [team, acked] = await Promise.all([
-    sendMail(env, {
-      to: env.MAIL_TO, replyTo: d.email,
-      submissionId: id, purpose: "team",
-      idempotencyKey: `submission-team/${id}`,
-      subject: `${form.label} — ${company ?? name} (${id})`,
-      html: layout(form.label, table(rows)),
-      text: `${form.label}\n\n${textTable(rows)}`,
-    }),
-    sendMail(env, {
-      to: d.email, replyTo: env.MAIL_TO, subject: ack.subject,
-      submissionId: id, purpose: "ack",
-      idempotencyKey: `submission-ack/${id}`,
-      html: layout(`Thank you, ${first}.`, `<p style="font-size:15px;line-height:1.6">${ack.body(d)}</p><p style="font-size:15px;line-height:1.6">Your reference is <strong>${id}</strong>.</p>${kind === "sell" || kind === "evaluation" ? NOT_AN_AGREEMENT : ""}`),
-      text: `${ack.body(d).replace(/<[^>]+>/g, "")}\nReference: ${id}\n\nMuffin Data — hello@muffindata.online`,
-    }),
-  ]);
-  if (team) {
-    try {
-      await env.DB.prepare(`UPDATE submissions SET email_notified = 1 WHERE id = ?1`).bind(id).run();
-    } catch {
-      console.error("Submission notification status could not be recorded");
-    }
-  }
-  return json({ ok: true, id, emailed: acked }, 201);
+  return json({ ok: true, id, emailed: false }, 201);
 }
 
 /** The site as it has always behaved (production behaviour is unchanged). */
@@ -189,10 +136,10 @@ const site = {
       if (url.protocol !== "https:") return json({ ok: false, error: "https_required" }, 400);
       if (url.hostname !== "www.muffindata.online") return json({ ok: false, error: "not_found" }, 404);
       if (url.pathname.startsWith("/internal/workflow/")) return handleWorkflowGateway(req, env);
-      if (url.pathname === "/internal/outreach/outcome" || url.pathname === "/internal/outreach/draft/approve" ||
+      if (url.pathname === "/internal/outreach/outcome" || url.pathname === "/internal/mail/reply/opt-out" ||
           url.pathname === "/internal/mail/inbox" ||
           url.pathname === "/internal/mail/sent-evidence" || url.pathname === "/internal/mail/crm-link" ||
-          url.pathname === "/internal/mail/reply/content" || url.pathname === "/internal/mail/reply/approve" ||
+          url.pathname === "/internal/mail/reply/prepare" || url.pathname === "/internal/mail/reply/content" || url.pathname === "/internal/mail/reply/approve" ||
           url.pathname === "/internal/mail/reply/reconcile") {
         return handleInternalRequest(req, env);
       }

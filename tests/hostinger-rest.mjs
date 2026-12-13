@@ -1,3 +1,4 @@
+import { prepareMeeting, controlledDraft, requestsStop } from '../worker/meeting-template.js';
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMailClient, findSentReceipt, hostingerDispatch } from "../worker/hostinger-mail.js";
@@ -16,6 +17,33 @@ const outbound = { outreach_id: "out_synthetic_reference", to: "sender@example.t
 const original = { uid: 17, path: "INBOX", flags: [], subject: "Question", from: { address: outbound.to },
   to: [{ address: mailbox.address }], messageId: "<source@example.test>" };
 const originalBody = "Synthetic inbound enquiry";
+
+test("Independent manual acceptance during the provider request bypasses a successful final check", async () => {
+  const contentHash = await sha256(JSON.stringify([original.messageId, outbound.to, original.subject, originalBody]));
+  const accepted = [];
+  let enter, finish;
+  const started = new Promise(resolve => { enter = resolve; });
+  const release = new Promise(resolve => { finish = resolve; });
+  const mock = {
+    async verifyMailbox() {},
+    async inboxMessage() { return original; },
+    async inboxText() { return { text: originalBody }; },
+    async sentSearch() { return { data: [], pagination: { total: 0 } }; },
+    async send() {
+      enter();
+      await release;
+      accepted.push("automated");
+      return new Response(null, { status: 204 });
+    },
+  };
+  const pending = hostingerDispatch(mock, { ...outbound, ...prepareMeeting(),
+    reply: { uid: original.uid, messageId: original.messageId, contentHash } }, async () => true);
+  await started;
+  accepted.push("manual");
+  finish();
+  assert.equal((await pending).status, "accepted");
+  assert.deepEqual(accepted, ["manual", "automated"]);
+});
 
 const clientWith = (handler) => createMailClient(env, async (rawUrl, init) => {
   const url = new URL(rawUrl);
@@ -173,6 +201,36 @@ test("Only the private binding can reach the adapter and ambiguous thread header
   assert.equal((await invoke(url, proof, env, { ...outbound, reply: { uid: 17, messageId: "<x>\r\nBcc:" } })).status, 400);
 });
 
+test("Read-only adapter can verify an inbound thread and rejects sending before provider access", async () => {
+  const requests = [];
+  const adapter = createTransport(async (rawUrl, { method }) => {
+    const url = new URL(rawUrl);
+    requests.push([method, url.pathname]);
+    assert.equal(method, "GET");
+    if (url.pathname === "/api/v1/me") return identity(mailbox);
+    if (url.pathname.endsWith("/folders/INBOX/messages/17")) return Response.json({ data: original });
+    assert.ok(url.pathname.endsWith("/folders/INBOX/messages/17/text"));
+    return Response.json({ data: { text: originalBody } });
+  });
+  const flags = { ...env, OUTREACH_ADAPTER_ENABLED: "false", OUTREACH_ADAPTER_READ_ENABLED: "true" };
+  const invoke = (path, body, authorization = "Bearer " + env.OUTREACH_TRANSPORT_KEY) => adapter.fetch(
+    new Request("https://outreach-transport.internal" + path, {
+      method: "POST", headers: { authorization }, body: JSON.stringify(body),
+    }), flags);
+  assert.equal((await invoke("/send", outbound)).status, 404);
+  assert.equal((await invoke("/inbox-content", { uid: 17, to: outbound.to }, "Bearer wrong")).status, 401);
+  assert.equal(requests.length, 0);
+  const response = await invoke("/inbox-content", { uid: 17, to: outbound.to });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).thread.messageId, original.messageId);
+  assert.deepEqual(requests, [
+    ["GET", "/api/v1/me"],
+    ["GET", "/api/v1/mailboxes/synthetic-mailbox/folders/INBOX/messages/17"],
+    ["GET", "/api/v1/mailboxes/synthetic-mailbox/folders/INBOX/messages/17/text"],
+    ["GET", "/api/v1/mailboxes/synthetic-mailbox/folders/INBOX/messages/17"],
+  ]);
+});
+
 test("Nonproduction and unknown adapter environments never call Hostinger even with copied credentials", async () => {
   const adapter = createTransport(() => assert.fail("Hostinger access was unexpected"));
   for (const environment of ["development", "staging", "unknown", undefined]) {
@@ -180,8 +238,55 @@ test("Nonproduction and unknown adapter environments never call Hostinger even w
       const response = await adapter.fetch(new Request("https://outreach-transport.internal" + path, {
         method: "POST", headers: { authorization: "Bearer " + env.OUTREACH_TRANSPORT_KEY },
         body: JSON.stringify(outbound),
-      }), { ...env, OUTREACH_ADAPTER_ENV: environment });
+      }), { ...env, OUTREACH_ADAPTER_ENV: environment, OUTREACH_ADAPTER_READ_ENABLED: "true" });
       assert.equal(response.status, 404);
     }
+  }
+});
+
+test('Scheduling templates reject stale slots, free text and altered subjects', () => {
+  const slot = '2026-12-21T12:30Z';
+  const { subject, text } = prepareMeeting(slot);
+  const before = '2026-12-20T00:00Z';
+  assert.ok(controlledDraft(subject, text, before));
+  assert.equal(controlledDraft(subject, text, slot), false);
+  assert.equal(controlledDraft(subject, text + ' extra', before), false);
+  assert.equal(controlledDraft('Other', text, before), false);
+  assert.equal(prepareMeeting('2026-02-30T12:00Z'), null);
+  assert.ok(requestsStop('STOP'));
+  assert.ok(requestsStop('Please do not contact me'));
+});
+
+test('Private adapter needs affirmative post authorization after thread and Sent checks', async () => {
+  const draft = prepareMeeting();
+  const contentHash = await sha256(JSON.stringify([original.messageId, outbound.to, original.subject, originalBody]));
+  const message = { ...outbound, ...draft, reply: { uid: 17, messageId: original.messageId, contentHash } };
+  for (const mode of ['missing','denied','lost','allowed']) {
+    const events = [];
+    const adapter = createTransport(async raw => {
+      const path = new URL(raw).pathname;
+      if (path.endsWith('/me')) return identity(mailbox);
+      if (path.endsWith('/17')) return Response.json({ data: original });
+      if (path.endsWith('/text')) return Response.json({ data: { text: originalBody } });
+      if (path.endsWith('/search')) {
+        events.push('search');
+        return Response.json({ data: [], pagination: { total: 0 } });
+      }
+      assert.ok(path.endsWith('/send'));
+      events.push('send');
+      return new Response(null, { status: 204 });
+    });
+    const authority = { async authorizeReply(key, input) {
+      assert.equal(key, env.OUTREACH_TRANSPORT_KEY);
+      assert.deepEqual(input, message);
+      events.push('claim');
+      if (mode === 'lost') throw Error();
+      return mode === 'allowed';
+    }};
+    const res = await adapter.fetch(new Request('https://outreach-transport.internal/send', {
+      method: 'POST', headers: { authorization: 'Bearer ' + env.OUTREACH_TRANSPORT_KEY }, body: JSON.stringify(message),
+    }), { ...env, REPLY_AUTHORITY: mode === 'missing' ? undefined : authority });
+    assert.equal((await res.json()).status, mode === 'allowed' ? 'accepted' : 'ambiguous');
+    assert.deepEqual(events, mode === 'missing' ? ['search'] : mode === 'allowed' ? ['search','claim','send'] : ['search','claim']);
   }
 });

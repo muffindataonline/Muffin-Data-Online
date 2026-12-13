@@ -7,9 +7,11 @@
   "preview_urls": false,
   "routes": [],
   "observability": { "enabled": false },
+  "services": [{ "binding": "REPLY_AUTHORITY", "service": "muffin-data", "entrypoint": "PrivateDispatch" }],
   "vars": {
     "OUTREACH_ADAPTER_ENV": "production",
-    "OUTREACH_ADAPTER_ENABLED": "false"
+    "OUTREACH_ADAPTER_ENABLED": "false",
+    "OUTREACH_ADAPTER_READ_ENABLED": "false"
   },
   "env": {
     "development": {
@@ -20,7 +22,8 @@
       "observability": { "enabled": false },
       "vars": {
         "OUTREACH_ADAPTER_ENV": "development",
-        "OUTREACH_ADAPTER_ENABLED": "false"
+        "OUTREACH_ADAPTER_ENABLED": "false",
+        "OUTREACH_ADAPTER_READ_ENABLED": "false"
       }
     },
     "staging": {
@@ -31,7 +34,8 @@
       "observability": { "enabled": false },
       "vars": {
         "OUTREACH_ADAPTER_ENV": "staging",
-        "OUTREACH_ADAPTER_ENABLED": "false"
+        "OUTREACH_ADAPTER_ENABLED": "false",
+        "OUTREACH_ADAPTER_READ_ENABLED": "false"
       }
     }
   }

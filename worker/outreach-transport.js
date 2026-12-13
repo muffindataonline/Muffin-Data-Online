@@ -1,3 +1,4 @@
+import { controlledDraft } from "./meeting-template.js";
 import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, readInboundThread, validCommercialMessage } from "./hostinger-mail.js";
 import { bearerMatches, readBoundedJson } from "./mail-http.js";
 
@@ -5,10 +6,12 @@ export function createTransport(requestApi = fetch) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      const sendingEnabled = env.OUTREACH_ADAPTER_ENABLED === "true";
+      const readEnabled = sendingEnabled || env.OUTREACH_ADAPTER_READ_ENABLED === "true";
       if (url.origin !== "https://outreach-transport.internal" || request.method !== "POST" ||
           !["/send", "/inbox", "/inbox-content", "/sent-evidence"].includes(url.pathname) ||
           env.OUTREACH_ADAPTER_ENV !== "production" ||
-          env.OUTREACH_ADAPTER_ENABLED !== "true") return new Response(null, { status: 404 });
+          !(url.pathname === "/send" ? sendingEnabled : readEnabled)) return new Response(null, { status: 404 });
       if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return new Response(null, { status: 401 });
       const client = createMailClient(env, requestApi);
       if (!client) return new Response(null, { status: 503 });
@@ -22,10 +25,11 @@ export function createTransport(requestApi = fetch) {
       const result = (value) => Response.json(value, { headers: { "cache-control": "no-store" } });
       try {
         if (url.pathname === "/send") {
-          if (!validCommercialMessage(input) || input.to !== input.to.toLowerCase()) {
+          if (!input.reply || !controlledDraft(input.subject, input.text, new Date().toISOString()) || !validCommercialMessage(input) || input.to !== input.to.toLowerCase()) {
             return new Response(null, { status: 400 });
           }
-          return result(await hostingerDispatch(client, input));
+          return result(await hostingerDispatch(client, input,
+            () => env.REPLY_AUTHORITY.authorizeReply(env.OUTREACH_TRANSPORT_KEY, input)));
         }
         if (url.pathname === "/sent-evidence") {
           return result({ proof: await findSentReceipt(client, input.outreach_id, input.to, input.thread) });

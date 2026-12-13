@@ -80,13 +80,13 @@ describe("production", () => {
   it("robots.txt comes from dist", async () => {
     expect(await (await worker.fetch(new Request("https://www.muffindata.online/robots.txt"), makeEnv())).text()).toBe("asset /robots.txt");
   });
-  it("a form submission is stored and emailed (team + acknowledgement)", async () => {
+  it("a form submission is stored without outbound mail", async () => {
     const env = makeEnv();
     const r = await worker.fetch(post("https://www.muffindata.online/api/submissions/contact", contact, "https://www.muffindata.online"), env);
     expect(r.status).toBe(201);
-    expect((await r.json()).emailed).toBe(true);
+    expect((await r.json()).emailed).toBe(false);
     expect(env.inserts).toHaveLength(1);
-    expect(mail).toHaveBeenCalledTimes(2);
+    expect(mail).not.toHaveBeenCalled();
   });
 });
 

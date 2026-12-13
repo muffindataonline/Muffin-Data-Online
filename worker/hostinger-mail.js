@@ -120,7 +120,7 @@ export async function readInboundThread(client, uid, recipient, expectedId) {
   };
 }
 
-export async function hostingerDispatch(client, message) {
+export async function hostingerDispatch(client, message, authorizePost) {
   const reference = message.outreach_id;
   try {
     await client.verifyMailbox();
@@ -139,6 +139,7 @@ export async function hostingerDispatch(client, message) {
     return { status: "temporary_rejection", reference, reason: "preflight_unavailable" };
   }
   try {
+    if (authorizePost && await authorizePost() !== true) return { status: "ambiguous", reference };
     const response = await client.send({
       to: [message.to], displayName: "Muffin Data", subject: message.subject,
       text: sentBody(message.text, reference),

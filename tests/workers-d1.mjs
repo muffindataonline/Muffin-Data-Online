@@ -26,6 +26,7 @@ const replyGateMigration = "0009_hostinger_reply_gate_release.sql";
 const privateApprovalMigration = "0010_private_dispatch_approvals.sql";
 const privateKey = "cd".repeat(32);
 const sourceMessageId = "<original@example.test>";
+let inboundStop = false;
 const sourceHash = "c".repeat(64);
 const webhookBearer = "synthetic-hostinger-bearer";
 const hostingerBase = "https://api.mail.hostinger.com/api/v1";
@@ -36,7 +37,7 @@ const emailToken = "synthetic-email-test-token";
 const readToken = "synthetic-read-test-token";
 const execToken = "synthetic-exec-test-token";
 const operatorToken = "synthetic-operator-test-token";
-const transportProof = "synthetic-transport-proof";
+const transportProof = "synthetic-transport-proof-1234567890";
 const issuer = "https://synthetic-access.cloudflareaccess.com";
 const audience = "synthetic-workflow-audience";
 const stagingKey = "ab".repeat(32);
@@ -82,6 +83,7 @@ before(async () => {
     stdin: {
       resolveDir: cwd, loader: "js",
       contents: `
+        import { runReply, authorizePost } from './worker/controlled-reply.js';
         import worker from './worker/index.js';
         import { dispatchOutreach, handleInternalRequest } from './worker/internal-routes.js';
         import { createTransport } from './worker/outreach-transport.js';
@@ -91,6 +93,22 @@ before(async () => {
         export default {
           async fetch(request, env) {
             const path = new URL(request.url).pathname;
+            if (path === '/controlled-fixture') {
+              const { id, rollback } = await request.json();
+              const flags = { ...env, PRIVATE_DISPATCH_MODE: 'controlled_reply', PRIVATE_REPLY_ID: id,
+                PRIVATE_DISPATCH_ENABLED: rollback ? 'false' : 'true' };
+              const now = () => '${clock}';
+              flags.OUTREACH_TRANSPORT = { async fetch(req) {
+                const msg = await req.clone().json();
+                const claim = (data, key = flags.OUTREACH_TRANSPORT_KEY) => authorizePost(flags, key, data, now);
+                if (await claim(msg, 'incorrect') || await claim({ ...msg, to: 'different@example.test' }) ||
+                    await claim({ ...msg, text: msg.text + ' unexpected' })) throw Error('bad authorization');
+                const claims = await Promise.all([claim(msg), claim(msg)]);
+                if (claims.filter(Boolean).length !== 1) throw Error('bad claim count');
+                return env.OUTREACH_TRANSPORT.fetch(req);
+              }};
+              return Response.json(await runReply(flags, now));
+            }
             if (path === '/synthetic-scheduler') {
               const options = await request.json();
               let result = 'not_called';
@@ -200,7 +218,7 @@ before(async () => {
         }
         if (path === "/inbox-content") {
           assert.deepEqual(payload, { uid: 17, to: "sender@example.test" });
-          return Response.json({ thread: { messageId: sourceMessageId, subject: "Incoming", text: "Synthetic enquiry",
+          return Response.json({ thread: { messageId: sourceMessageId, subject: "Incoming", text: inboundStop ? "STOP" : "Synthetic enquiry",
             contentHash: sourceHash, answered: false } });
         }
         if (path === "/sent-evidence") {
@@ -234,6 +252,7 @@ beforeEach(async () => {
   inboxRequests = [];
   sentProof = null;
   replyEvidence = false;
+  inboundStop = false;
   crmContact = null;
   transportStatus = "accepted";
   rejectNotifications = false;
@@ -271,7 +290,7 @@ function outreach(path, data, token = emailToken) {
 }
 
 for (const [kind, fields] of Object.entries(fixtures)) {
-  test(kind + " validates and stores its CRM routing kind, notifying once per recipient", async () => {
+  test(kind + " validates and stores its CRM routing kind, without parallel sends", async () => {
     const payload = { ...base, ...fields };
     assert.equal((await submit(kind, { ...payload, email: "invalid" })).status, 422);
     assert.equal((await submit(kind, { ...payload, companyFax: "bot" })).status, 200);
@@ -283,14 +302,10 @@ for (const [kind, fields] of Object.entries(fixtures)) {
     const results = await Promise.all([submit(kind, payload), submit(kind, payload, "192.0.2.21")]);
     assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
     const successful = await results.find(({ status }) => status === 201).json();
-    assert.equal(successful.emailed, true);
+    assert.equal(successful.emailed, false);
     const { results: rows } = await db.prepare("SELECT kind, status, email_notified FROM submissions").all();
-    assert.deepEqual(rows, [{ kind, status: "new", email_notified: 1 }]);
-    assert.equal(notifications.length, 2);
-    assert.deepEqual(new Map(notifications.map((notice) => [notice.to[0], notice.idempotencyKey])),
-      new Map([[base.email, "submission-ack/" + successful.id], ["team@example.test", "submission-team/" + successful.id]]));
-
-    rejectNotifications = true;
+    assert.deepEqual(rows, [{ kind, status: "new", email_notified: 0 }]);
+    assert.equal(notifications.length, 0);
     const failed = await submit(kind, { ...payload, email: "second@example.test" });
     assert.equal(failed.status, 201);
     assert.equal((await failed.json()).emailed, false);
@@ -306,7 +321,7 @@ test("the IP limiter admits six different requests across all submission kinds",
   }));
   assert.equal(responses.filter(({ status }) => status === 201).length, 6);
   assert.equal(responses.filter(({ status }) => status === 429).length, 6);
-  assert.equal(notifications.length, 12);
+  assert.equal(notifications.length, 0);
 });
 
 async function prospect(id, basis = "Documented synthetic permission") {
@@ -500,11 +515,8 @@ test("workerd runs the private REST adapter against mock HTTPS only", async () =
   assert.equal((await invoke("Bearer wrong", message)).status, 401);
   assert.equal((await invoke("Bearer " + transportProof, { ...message, subject: "Synthetic\r\nCc: extra@example.test" })).status, 400);
   const response = await invoke("Bearer " + transportProof, message);
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { status: "accepted", reference: message.outreach_id });
-  assert.deepEqual(providerSends, [{
-    to: [message.to], displayName: "Muffin Data", subject: "Approved", text: "Synthetic only\n\nReference: " + message.outreach_id,
-  }]);
+  assert.equal(response.status, 400);
+  assert.deepEqual(providerSends, []);
 });
 
 test("Hostinger webhook requires canonical HTTPS and Bearer and commits exact replays only once", async () => {
@@ -576,8 +588,8 @@ const replyPath = (path, data, token) => outreach("mail/reply/" + path, data, to
 const stagedReply = {
   message_digest: createHash("sha256").update(sourceMessageId).digest("hex"),
   source_content_hash: sourceHash,
-  subject: "Re: Incoming",
-  text: "Would you be open to a founder-led meeting? Please share your preferred date, time and timezone. Reply STOP to opt out.\n\nBest regards,\nKush Soni\nFounder & Managing Director\nMuffin Data\nhttps://muffindata.online",
+  subject: "Re: Founder-led call",
+  text: "Thanks for your enquiry. Would you be open to a founder-led meeting? Please share your preferred date, time and timezone. Reply STOP to opt out.\n\nBest regards,\nKush Soni\nFounder & Managing Director\nMuffin Data\nhttps://muffindata.online",
   consent_ref: "synthetic-consent-proof", lawful_basis_ref: "synthetic-request-basis",
 };
 
@@ -768,7 +780,7 @@ test("Inbound reply requires exact source, affirmative evidence and an immutable
   ]) assert.equal((await replyPath("approve", { ...stagedReply, ...draft }, operatorToken)).status, 409);
   const approvals = await Promise.all([
     replyPath("approve", stagedReply, operatorToken),
-    replyPath("approve", { ...stagedReply, text: "Thanks for your enquiry. " + stagedReply.text }, operatorToken),
+    replyPath("approve", { ...stagedReply, text: stagedReply.text }, operatorToken),
   ]);
   assert.deepEqual(approvals.map(({ status }) => status).sort(), [200, 409]);
   await assert.rejects(db.prepare("UPDATE hostinger_thread_replies SET body = 'Injected'").run(), /immutable/);
@@ -807,7 +819,7 @@ test("Only a single inbound dispatch uses the pinned draft and verified Sent evi
     replyPath("dispatch", { reply_id }),
   ]);
   assert.deepEqual(attempts.map(({ status }) => status).sort(), [409, 503]);
-  assert.deepEqual(dispatches, [{ outreach_id: reply_id, to: "sender@example.test", subject: "Re: Incoming",
+  assert.deepEqual(dispatches, [{ outreach_id: reply_id, to: "sender@example.test", subject: "Re: Founder-led call",
     text: stagedReply.text, reply: { uid: 17, messageId: sourceMessageId, contentHash: sourceHash } }]);
   await prospect("alpha");
   assert.notEqual((await reserve("alpha")).status, 201);
@@ -841,6 +853,8 @@ test("A later suppression or expired slot prevents dispatch and future founder t
 
 test("signed Resend events are idempotent and join to separate acknowledgement and team receipts", async () => {
   const body = await (await submit("contact", { ...base, ...fixtures.contact })).json();
+  // Simulate historical receipts without generating a new notification.
+  await db.prepare("INSERT INTO transactional_email_receipts(provider_id, submission_id, purpose) VALUES ('historic-ack',?1,'ack'),('historic-team',?1,'team')").bind(body.id).run();
   const { results: receipts } = await db.prepare(
     "SELECT provider_id, purpose FROM transactional_email_receipts WHERE submission_id = ?1 ORDER BY purpose",
   ).bind(body.id).all();
@@ -1012,4 +1026,32 @@ test("complete repair and pending migrations on the production-shaped 0006 basel
   assert.equal(await restore.prepare("SELECT count(*) AS total FROM sqlite_master WHERE name = 'outreach_ledger'").first("total"), 0);
   assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 0);
   assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_thread_replies").first("total"), 0);
+});
+
+test('Controlled reply checks operator, target, rollback, concurrent authorization and lost response', async () => {
+  const id = await approveReply();
+  const run = (target, rollback = false) => runtime.dispatchFetch(origin + '/controlled-fixture', {
+    method: 'POST', body: JSON.stringify({ id: target, rollback }),
+  }).then(r => r.json());
+  assert.equal((await replyPath('prepare', stagedReply, emailToken)).status, 403);
+  assert.equal((await (await replyPath('prepare', stagedReply, operatorToken)).json()).text, stagedReply.text);
+  assert.equal(await run(id, true), 'disabled');
+  assert.equal(await run(id + 'a'), 'held');
+  assert.equal(dispatches.length, 0);
+  transportStatus = 'lost_response';
+  const results = await Promise.all([run(id), run(id)]);
+  assert.deepEqual(results.sort(), ['ambiguous', 'held']);
+  assert.equal(await run(id), 'held');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].outreach_id, id);
+});
+
+test('Only the operator can import STOP from the verified sender and it blocks a previously approved reply', async () => {
+  const reply_id = await approveReply();
+  assert.equal((await replyPath('opt-out', stagedReply, operatorToken)).status, 409);
+  inboundStop = true;
+  assert.equal((await replyPath('opt-out', stagedReply, emailToken)).status, 403);
+  assert.equal((await replyPath('opt-out', stagedReply, operatorToken)).status, 200);
+  assert.equal((await replyPath('reserve', { reply_id })).status, 409);
+  assert.equal(dispatches.length, 0);
 });
