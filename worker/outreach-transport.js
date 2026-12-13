@@ -116,10 +116,13 @@ export function exclusiveTransport(requestApi = fetch) {
         const key = env.OUTREACH_TRANSPORT_KEY;
         if (await env.REPLY_AUTHORITY.authorizeReply(key, input) !== true) throw Error('held');
         // Require an atomic provider-side claim, common to every submission channel.
-        const receipt = await env.EXCLUSIVE_OUTBOUND.submitExclusive({
-          reference: input.outreach_id, thread: input.reply.messageId, payload,
-        });
-        if (receipt?.reference !== input.outreach_id || receipt.accepted !== true) throw Error('held');
+        const sender = commercialSender;
+        const thread = input.reply.messageId;
+        const reference = input.outreach_id;
+        const digest = await sha256(JSON.stringify([sender, reference, thread, payload]));
+        const receipt = await env.EXCLUSIVE_OUTBOUND.submitExclusive({ sender, reference, thread, payload });
+        if (receipt?.accepted !== true || receipt.reference !== reference ||
+            receipt.digest !== digest) throw Error('held');
         return new Response(null, { status: 204 });
       };
       return Response.json(await hostingerDispatch(client, input), { headers: { 'cache-control': 'no-store' } });

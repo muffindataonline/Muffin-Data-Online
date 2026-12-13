@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { exclusiveTransport } from '../worker/outreach-transport.js';
 import { prepareMeeting, controlledDraft, requestsStop } from '../worker/meeting-template.js';
 import { sha256 } from '../worker/mail-http.js';
+import { findSentReceipt } from '../worker/hostinger-mail.js';
 import { target } from '../worker/controlled-reply.js';
 
 const key = 'synthetic-only-'.repeat(3);
@@ -34,13 +35,15 @@ function fixture(mode) {
       used = true;
       return true;
     }},
-    EXCLUSIVE_OUTBOUND:{async submitExclusive({reference,thread,payload}) {
+    EXCLUSIVE_OUTBOUND:{async submitExclusive({sender,reference,thread,payload}) {
       assert.equal(thread,source.messageId);
       assert.deepEqual(payload.to,[to]);
       assert.deepEqual(payload.inReplyTo,{uid:17,folder:'INBOX'});
       events.push(reference);
       if (mode === 'lost') throw Error('unknown');
-      return {accepted:true,reference};
+      assert.equal(sender,mailbox.address);
+      const digest = await sha256(JSON.stringify([sender,reference,thread,payload]));
+      return {accepted:true,reference,digest:mode === 'mismatch' ? '0'.repeat(64) : digest};
     }} };
   const call = (data = msg, auth = key) => adapter.fetch(new Request('https://outreach-transport.internal/send',
     {method:'POST',headers:{authorization:'Bearer '+auth},body:JSON.stringify(data)}),env);
@@ -61,11 +64,11 @@ test('No provider, disabled, wrong token, legacy modes and held UID fail closed'
   assert.deepEqual(events,[]);
 });
 test('Concurrent exclusive claims, ambiguous results and rollback never replay',async()=>{
-  for (const mode of ['allowed','denied','lost']) {
+  for (const mode of ['allowed','denied','lost','mismatch']) {
     const {events,env,call}=fixture(mode);
     const outcomes=await Promise.all([call(),call(),call()].map(async r=>(await (await r).json()).status));
     assert.equal(outcomes.filter(s=>s==='accepted').length,mode==='allowed'?1:0);
-    if (mode==='lost') assert.ok(outcomes.every(s=>s==='ambiguous'));
+    if (mode==='lost' || mode==='mismatch') assert.ok(outcomes.every(s=>s==='ambiguous'));
     env.OUTREACH_ADAPTER_ENABLED='false';
     assert.equal((await call()).status,404);
     assert.deepEqual(events,mode==='denied'?[]:[msg.outreach_id]);
@@ -82,4 +85,27 @@ test('Scheduling templates reject stale slots, free text and altered subjects', 
   assert.equal(prepareMeeting('2026-02-30T12:00Z'), null);
   assert.ok(requestsStop('STOP'));
   assert.ok(requestsStop('Please do not contact me'));
+});
+
+test('A competing manual copy or inconsistent thread index blocks reconciliation', async () => {
+  const thread = {messageId:source.messageId,subject:msg.subject,text:msg.text};
+  const copy = {path:'INBOX.Sent',uid:20,messageId:'<copy@example.test>',from:mailbox,
+    to:[{address:to}],subject:msg.subject,inReplyTo:source.messageId};
+  const other = {...copy,uid:21,messageId:'<manual@example.test>'};
+  for (const matches of [[copy],[other],[copy,other],[],[{...copy,uid:22}]]) {
+    const queries = [];
+    const client = {
+      async verifyMailbox(){},
+      async sentSearch(query) {
+        queries.push(query);
+        const data = query.body ? [copy] : matches;
+        return {data,pagination:{total:data.length}};
+      },
+      async sentText(){return {text:msg.text.trimEnd()+'\n\nReference: '+msg.outreach_id};}
+    };
+    assert.equal(await findSentReceipt(client,msg.outreach_id,to),null);
+    const proof = await findSentReceipt(client,msg.outreach_id,to,thread);
+    assert.equal(proof,matches.length===1 && matches[0]===copy ? await sha256(copy.messageId) : null);
+    assert.deepEqual(queries,[{body:'Reference: '+msg.outreach_id},{header:'In-Reply-To:'+source.messageId}]);
+  }
 });

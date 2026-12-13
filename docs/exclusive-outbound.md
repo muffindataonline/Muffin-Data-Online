@@ -8,7 +8,13 @@ Website team alerts and customer acknowledgements stay on the existing transacti
 
 PrivateDispatch.run authenticates the scheduler, requires controlled_reply and one immutable approved reply ID, checks the live CRM link and mailbox window, then reserves through the shared ledger. The transport rechecks the thread and latest Sent state before calling REPLY_AUTHORITY.authorizeReply. A D1 conditional update consumes a single claim. Lost responses stay held for reconciliation. An accepted submission still requires matching Sent evidence.
 
-EXCLUSIVE_OUTBOUND.submitExclusive must own atomic acceptance for the outbound identity. Inputs are reference, original thread identifier and the server-built payload. A successful response must include accepted=true and the exact reference. No fallback to direct sending is permitted. Both new bindings are deliberately absent from deployed configuration. The simulated provider only tests the contract.
+EXCLUSIVE_OUTBOUND.submitExclusive must own atomic acceptance for the outbound identity. Inputs are sender, reference, original thread identifier and the server-built payload. A successful response must include accepted=true, the exact reference and a lowercase SHA-256 digest of UTF-8 JSON.stringify([sender, reference, thread, payload]) preserving received field order. This binds a trusted service receipt to the request. It cannot prove exclusive control over other channels. Controlled replies require the marker search and original In-Reply-To search to each return exactly one identical Sent UID and Message-ID. A visible competing reply blocks reconciliation. Index delays can still hide a later copy. No fallback to direct sending is permitted. Both new bindings are deliberately absent from deployed configuration. The simulated provider only tests the contract.
+
+## Provider acceptance test
+
+In a provider-approved sandbox, race the automated request against Webmail, SMTP and an independent API credential separately. Start each competitor after the final Sent read and before the first delivery response. Repeat with different references, lost responses and a delayed Sent index. Inspect independent provider acceptance logs for each attempt. Require either a denied direct submission or one atomic winner, including the rolling-hour restriction across distinct threads. Any second acceptance, missing audit data or unavailable sandbox blocks activation. Do not use a live customer thread.
+
+A different delivery provider requires exclusive control of the reply identity and prevention of competing replies from the original mailbox. A different subdomain alone cannot establish this. Website notification templates and sender permissions must remain separate from replies. Verify both team notifications and customer acknowledgements with intercepted requests before and after the change.
 
 ## Before enabling a real provider
 
