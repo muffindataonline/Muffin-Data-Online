@@ -78,7 +78,7 @@ jobs:
     needs: verify
     name: Isolated Email Desk staging (ephemeral workerd only)
     runs-on: ubuntu-latest
-    environment: staging
+    environment: diagnostic-staging
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
