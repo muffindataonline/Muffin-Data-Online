@@ -1,0 +1,15 @@
+{
+  "name": "muffin-data-readiness-operator",
+  "account_id": "ae15894c15258b20de48c9e9c524f21d",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "services": [
+    {
+      "binding": "SCHEDULER_READINESS",
+      "service": "muffin-data-outreach-scheduler",
+      "entrypoint": "SchedulerReadiness",
+      "remote": true
+    }
+  ]
+}
