@@ -29,6 +29,7 @@ const replyGateMigration = "0009_hostinger_reply_gate_release.sql";
 const privateApprovalMigration = "0010_private_dispatch_approvals.sql";
 const privateKey = "cd".repeat(32);
 const sourceMessageId = "<original@example.test>";
+let inboundStop = false;
 const sourceHash = "c".repeat(64);
 const webhookBearer = "synthetic-hostinger-bearer";
 const hostingerBase = "https://api.mail.hostinger.com/api/v1";
@@ -39,7 +40,7 @@ const emailToken = "synthetic-email-test-token";
 const readToken = "synthetic-read-test-token";
 const execToken = "synthetic-exec-test-token";
 const operatorToken = "synthetic-operator-test-token";
-const transportProof = "synthetic-transport-proof";
+const transportProof = "synthetic-transport-proof-1234567890";
 const issuer = "https://synthetic-access.cloudflareaccess.com";
 const audience = "synthetic-workflow-audience";
 const stagingKey = "ab".repeat(32);
@@ -89,6 +90,7 @@ before(async () => {
     stdin: {
       resolveDir: cwd, loader: "js",
       contents: `
+        import { runReply, authorizePost } from './worker/controlled-reply.js';
         import worker from './worker/index.js';
         import { dispatchOutreach, handleInternalRequest } from './worker/internal-routes.js';
         import { createTransport } from './worker/outreach-transport.js';
@@ -104,6 +106,23 @@ before(async () => {
                 PRIVATE_DISPATCH_MODE: 'disabled', OUTREACH_SENDING_ENABLED: sending,
                 WRITTEN_REPLY_ONCE_TARGET: JSON.stringify(target) }, key, dispatchOutreach, () => '${clock}');
               return Response.json({ result });
+            }
+            if (path === '/controlled-fixture') {
+              const { id, rollback } = await request.json();
+              const flags = { ...env, PRIVATE_DISPATCH_MODE: 'controlled_reply', PRIVATE_REPLY_ID: id,
+                PRIVATE_DISPATCH_ENABLED: rollback ? 'false' : 'true' };
+              const now = () => '${clock}';
+              flags.OUTREACH_TRANSPORT = { async fetch(req) {
+                if (new URL(req.url).pathname === '/send-window') return env.OUTREACH_TRANSPORT.fetch(req);
+                const msg = await req.clone().json();
+                const claim = (data, key = flags.OUTREACH_TRANSPORT_KEY) => authorizePost(flags, key, data, now);
+                if (await claim(msg, 'incorrect') || await claim({ ...msg, to: 'different@example.test' }) ||
+                    await claim({ ...msg, text: msg.text + ' unexpected' })) throw Error('bad authorization');
+                const claims = await Promise.all([claim(msg), claim(msg)]);
+                if (claims.filter(Boolean).length !== 1) throw Error('bad claim count');
+                return env.OUTREACH_TRANSPORT.fetch(req);
+              }};
+              return Response.json(await runReply(flags, now));
             }
             if (path === '/synthetic-scheduler') {
               const options = await request.json();
@@ -234,7 +253,7 @@ before(async () => {
         }
         if (path === "/inbox-content") {
           assert.deepEqual(payload, { uid: 17, to: "sender@example.test" });
-          return Response.json({ thread: { messageId: sourceMessageId, subject: "Incoming", text: "Synthetic enquiry",
+          return Response.json({ thread: { messageId: sourceMessageId, subject: "Incoming", text: inboundStop ? "STOP" : "Synthetic enquiry",
             contentHash: sourceHash, answered: false } });
         }
         if (path === "/sent-evidence") {
@@ -271,6 +290,7 @@ beforeEach(async () => {
   inboxRequests = [];
   sentProof = null;
   replyEvidence = false;
+  inboundStop = false;
   crmContact = null;
   portalId = 248210928;
   contactReads = 0;
@@ -1471,4 +1491,44 @@ test("HubSpot identity checks distinguish unknown identity from a confirmed diff
     globalThis.fetch = originalFetch;
     console.warn = originalWarn;
   }
+});
+
+test('Controlled reply checks operator, target, rollback, concurrent authorization and lost response', async () => {
+  await captureInbox();
+  await linkReplyEnquiry();
+  const draft = await (await replyPath('prepare', stagedReply, operatorToken)).json();
+  const id = (await (await replyPath('approve', { ...stagedReply, ...draft }, operatorToken)).json()).reply_id;
+  assert.ok(id);
+  const run = (target, rollback = false) => runtime.dispatchFetch(origin + '/controlled-fixture', {
+    method: 'POST', body: JSON.stringify({ id: target, rollback }),
+  }).then(r => r.json());
+  assert.equal((await replyPath('prepare', stagedReply, emailToken)).status, 403);
+  assert.equal((await (await replyPath('prepare', stagedReply, operatorToken)).json()).text, draft.text);
+  assert.equal(await run(id, true), 'disabled');
+  assert.equal(await run(id + 'a'), 'held');
+  assert.equal(dispatches.length, 0);
+  transportStatus = 'lost_response';
+  const results = await Promise.all([run(id), run(id)]);
+  assert.deepEqual(results.sort(), ['ambiguous', 'held']);
+  assert.equal(await run(id), 'held');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].outreach_id, id);
+});
+
+test('Only the operator can import STOP from the verified sender and it blocks a previously approved reply', async () => {
+  const reply_id = await approveReply();
+  assert.equal((await replyPath('opt-out', stagedReply, operatorToken)).status, 409);
+  inboundStop = true;
+  assert.equal((await replyPath('opt-out', stagedReply, emailToken)).status, 403);
+  assert.equal((await replyPath('opt-out', stagedReply, operatorToken)).status, 200);
+  assert.equal((await replyPath('reserve', { reply_id })).status, 409);
+  assert.equal(dispatches.length, 0);
+});
+
+test('A complaint on a tagged address blocks a previously approved base recipient', async () => {
+  const reply_id = await approveReply();
+  await db.prepare("INSERT INTO email_suppressions (suppression_id,scope,email_norm,suppression_key,reason,source) VALUES ('tag_test','email',?1,?1,'spam_complaint','fixture')")
+    .bind('sender+support@example.test').run();
+  assert.equal((await replyPath('reserve', { reply_id })).status, 409);
+  assert.equal(dispatches.length, 0);
 });

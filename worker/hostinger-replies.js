@@ -1,4 +1,5 @@
-import { campaignPhase, CAMPAIGN, newId, normalizeEmail, verifiedCrmAtWrite, verifiedCrmSnapshot } from "./outreach-governance.js";
+import { controlledDraft, requestsStop } from "./meeting-template.js";
+import { sameSuppressionMailbox, campaignPhase, CAMPAIGN, newId, normalizeEmail, verifiedCrmAtWrite, verifiedCrmSnapshot } from "./outreach-governance.js";
 import { classifyDispatchResult, validCommercialMessage, validContentHash, validMessageId } from "./hostinger-mail.js";
 import { checkInboxCrmLink, requestTransport } from "./hostinger-intake.js";
 import { sha256 } from "./mail-http.js";
@@ -6,8 +7,12 @@ import { matchesWrittenSend, WRITTEN_REVIEW_PREFIX } from './written-reply-once.
 
 const LIVE_STATES = "('reserved','sending','accepted','ambiguous','failed','expired')";
 const CLEAR_SUPPRESSIONS = `NOT EXISTS (
+  SELECT 1 FROM crm_duplicate_review d WHERE d.match_type='domain'
+    AND d.match_key=substr(r.recipient, instr(r.recipient, '@') + 1)
+    AND d.status IN ('open','confirmed_duplicate','merged_manually')
+) AND NOT EXISTS (
   SELECT 1 FROM email_suppressions s WHERE s.status IN ('active','pending_reverification') AND
-    ((s.scope = 'email' AND s.email_norm = r.recipient) OR
+    ((s.scope = 'email' AND ${sameSuppressionMailbox('s.email_norm', 'r.recipient')}) OR
      (s.scope = 'domain' AND s.domain_norm = substr(r.recipient, instr(r.recipient, '@') + 1)))
 )`;
 const SOURCE_CURRENT = `EXISTS (
@@ -97,7 +102,7 @@ export async function approveThreadReply(db, env, input, now) {
     if (!await matchesWrittenReview(env, input)) return null;
   } else if (input.purpose !== undefined || !validMeetingDraft(input.subject, input.text)) return null;
   const original = await retrieveReplyThread(db, env, input.message_digest);
-  if (!original || original.answered || original.contentHash !== input.source_content_hash) return null;
+  if (!original || original.uid === 54 || requestsStop(original.text) || original.answered || original.contentHash !== input.source_content_hash) return null;
   const crm = testing ? null : await verifiedCrmSnapshot(db, now);
   if (testing ? original.recipient !== target.recipient
     : !crm || await checkInboxCrmLink(db, env, input.message_digest) !== "link_verified") return null;
@@ -198,4 +203,22 @@ export async function reconcileThreadReply(db, env, { reply_id, outcome, evidenc
   const matched = await db.prepare(`SELECT 1 FROM hostinger_thread_replies
     WHERE reply_id = ?1 AND state = 'reconciled_sent' AND proof = ?2`).bind(reply_id, proof).first();
   return matched ? alreadyReconciled : null;
+}
+// The adapter calls back after its last Sent read. Only one matching claim can consume the proof.
+export async function consumeReply(db, message, now) {
+  if (!validCommercialMessage(message) || !message.reply || message.reply.uid === 54 ||
+      !controlledDraft(message.subject, message.text, now) || !campaignPhase(now).inboundReplyAllowed) return false;
+  const crm = await verifiedCrmSnapshot(db, now);
+  if (!crm) return false;
+  const result = await db.prepare(`UPDATE hostinger_thread_replies AS r SET proof='post_claimed', updated_at=?1
+    WHERE reply_id=?2 AND state='sending' AND proof IS NULL AND updated_at<=?1 AND expires_at>?1
+      AND recipient=?3 COLLATE BINARY AND subject=?4 AND body=?5 AND inbox_uid=?6
+      AND source_message_id=?7 AND source_content_hash=?8 AND message_digest=?9
+      AND ${freshApproval} AND ${CLEAR_SUPPRESSIONS} AND ${SOURCE_CURRENT} AND ${GENUINE_ENQUIRY}
+      ${verifiedCrmAtWrite("?10", "?11")}
+      AND EXISTS (SELECT 1 FROM outreach_send_gate WHERE gate_id=1 AND last_outreach_id=?2)
+    RETURNING reply_id`).bind(now, message.outreach_id, message.to, message.subject, message.text,
+      message.reply.uid, message.reply.messageId, message.reply.contentHash, await sha256(message.reply.messageId),
+      crm.snapshot, crm.hash).first();
+  return result?.reply_id === message.outreach_id;
 }

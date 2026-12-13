@@ -1,3 +1,4 @@
+import { prepareMeeting, requestsStop } from './meeting-template.js';
 /**
  * Muffin Data — internal outreach routes
  * ---------------------------------------
@@ -165,6 +166,8 @@ const ROUTE_POLICY = {
   '/internal/mail/inbox': [RECONCILIATION_OPERATOR],
   '/internal/mail/sent-evidence': [RECONCILIATION_OPERATOR],
   '/internal/mail/crm-link': [RECONCILIATION_OPERATOR],
+  '/internal/mail/reply/prepare': [RECONCILIATION_OPERATOR],
+  '/internal/mail/reply/opt-out': [RECONCILIATION_OPERATOR],
   '/internal/mail/reply/content': [RECONCILIATION_OPERATOR],
   '/internal/mail/reply/approve': [RECONCILIATION_OPERATOR],
   '/internal/mail/reply/reconcile': [RECONCILIATION_OPERATOR],
@@ -371,6 +374,8 @@ export async function handleInternalRequest(request, env, clock = () => new Date
         return json({ ok: false, status }, status === 'invalid_message' ? 400 : 409);
       }
 
+      case '/internal/mail/reply/prepare':
+      case '/internal/mail/reply/opt-out':
       case '/internal/mail/reply/content':
       case '/internal/mail/reply/approve':
       case '/internal/mail/reply/reserve':
@@ -385,6 +390,20 @@ export async function handleInternalRequest(request, env, clock = () => new Date
           return json({ ok: false, error: 'sending_unavailable' }, 503);
         }
         const body = await readJson(request);
+        if (operation === 'prepare' || operation === 'opt-out') {
+          const thread = await retrieveReplyThread(db, env, body.message_digest);
+          if (!thread) return json({ ok: false }, 409);
+          if (operation === 'opt-out') {
+            if (!requestsStop(thread.text)) return json({ ok: false }, 409);
+            const result = await importSuppressions(db, [{ scope: 'email', email: thread.recipient,
+              reason: 'explicit_opt_out', source: 'inbox', evidence_ref: body.message_digest }], workflowId);
+            return json({ ok: result.imported === 1 });
+          }
+          const draft = prepareMeeting(body.slot);
+          if (!draft || thread.uid === 54 || thread.answered || requestsStop(thread.text) ||
+              (body.slot && Date.parse(body.slot) <= Date.parse(clock()))) return json({ ok: false }, 409);
+          return json({ ok: true, ...draft, source_content_hash: thread.contentHash });
+        }
         if (operation === 'content') {
           const thread = await retrieveReplyThread(db, env, body.message_digest);
           return thread ? json({ ok: true, ...thread }) : json({ ok: false, error: 'thread_unverified' }, 409);

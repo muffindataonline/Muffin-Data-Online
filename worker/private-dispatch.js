@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { dispatchOutreach } from './internal-routes.js';
-import { authorized, runApprovedDispatch } from './private-dispatch-queue.js';
+import { runReply, authorizePost } from './controlled-reply.js';
+import { authorized } from './private-dispatch-queue.js';
 import { verifyHubSpotPortal } from './hostinger-intake.js';
 
 export class PrivateDispatch extends WorkerEntrypoint {
@@ -11,6 +11,11 @@ export class PrivateDispatch extends WorkerEntrypoint {
   }
 
   async run(key) {
-    return runApprovedDispatch(this.env, key, dispatchOutreach);
+    if (!authorized(key, this.env.PRIVATE_DISPATCH_KEY)) return 'unauthorized';
+    return runReply(this.env, () => new Date().toISOString());
+  }
+
+  async authorizeReply(key, message) {
+    return authorizePost(this.env, key, message, () => new Date().toISOString());
   }
 }
