@@ -15,7 +15,10 @@ const CLEAR_SUPPRESSIONS = `NOT EXISTS (
     ((s.scope = 'email' AND ${sameSuppressionMailbox('s.email_norm', 'r.recipient')}) OR
      (s.scope = 'domain' AND s.domain_norm = substr(r.recipient, instr(r.recipient, '@') + 1)))
 )`;
-const SOURCE_CURRENT = `EXISTS (
+const SOURCE_CURRENT = `r.inbox_uid <> 54 AND NOT EXISTS (
+  SELECT 1 FROM hostinger_thread_replies closed WHERE closed.inbox_uid=54 AND (
+    ${sameSuppressionMailbox('closed.recipient','r.recipient')} OR closed.source_message_id=r.source_message_id OR closed.message_digest=r.message_digest)
+) AND EXISTS (
   SELECT 1 FROM hostinger_inbox_messages i WHERE i.message_digest = r.message_digest
     AND i.inbox_uid = r.inbox_uid AND i.sender_email = r.recipient
     AND julianday(i.received_at) <= julianday(r.approved_at)
@@ -117,7 +120,8 @@ export async function approveThreadReply(db, env, input, now) {
     SELECT ?2, r.message_digest, r.inbox_uid, ?3, ?4, r.recipient, ?5, ?6, ?7, ?8, ?1, 'approved', ?1
     FROM (SELECT message_digest, inbox_uid, sender_email AS recipient, received_at
       FROM hostinger_inbox_messages WHERE message_digest = ?9 AND inbox_uid = ?10 AND sender_email = ?11) r
-    WHERE julianday(r.received_at) <= julianday(?1) AND ${CLEAR_SUPPRESSIONS} AND ${replyEligibility(target, "?11", "?9")}
+    WHERE r.inbox_uid<>54 AND NOT EXISTS (SELECT 1 FROM hostinger_thread_replies closed WHERE closed.inbox_uid=54 AND (${sameSuppressionMailbox('closed.recipient','r.recipient')} OR closed.source_message_id=?3 OR closed.message_digest=r.message_digest))
+      AND julianday(r.received_at) <= julianday(?1) AND ${CLEAR_SUPPRESSIONS} AND ${replyEligibility(target, "?11", "?9")}
       ${testing ? "" : verifiedCrmAtWrite("?12", "?13")}
     ON CONFLICT DO NOTHING RETURNING reply_id, state`)
     .bind(now, id, original.messageId, original.contentHash, subject, text, input.consent_ref,

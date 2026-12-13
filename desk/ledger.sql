@@ -1,0 +1,30 @@
+-- Isolated management database only. The gateway cannot issue approvals.
+CREATE TABLE desk_operation (
+  approval_hash TEXT PRIMARY KEY NOT NULL CHECK(length(approval_hash)=64),
+  fingerprint TEXT NOT NULL UNIQUE CHECK(length(fingerprint)=64),
+  operator_sub TEXT NOT NULL CHECK(length(operator_sub)>0),
+  reviewer_sub TEXT NOT NULL CHECK(length(reviewer_sub)>0 AND reviewer_sub<>operator_sub),
+  approved_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL CHECK(expires_at>approved_at AND expires_at<=approved_at+600),
+  protected INTEGER NOT NULL DEFAULT 1 CHECK(protected IN (0,1)),
+  state TEXT NOT NULL DEFAULT 'approved' CHECK(state IN ('approved','revoked','claimed','held','submitted')),
+  claimed_at INTEGER,
+  finished_at INTEGER,
+  draft_uid INTEGER, draft_hash TEXT, source_hash TEXT
+) STRICT;
+CREATE TRIGGER desk_guard BEFORE UPDATE ON desk_operation
+WHEN NOT ((OLD.state='approved' AND NEW.state IN ('revoked','claimed'))
+       OR (OLD.state='claimed' AND NEW.state IN ('held','submitted')))
+ OR OLD.fingerprint<>NEW.fingerprint OR OLD.approval_hash<>NEW.approval_hash
+ OR OLD.operator_sub<>NEW.operator_sub OR OLD.reviewer_sub<>NEW.reviewer_sub
+ OR OLD.approved_at<>NEW.approved_at OR OLD.expires_at<>NEW.expires_at OR OLD.protected<>NEW.protected
+BEGIN SELECT RAISE(ABORT,'invalid transition'); END;
+CREATE TABLE desk_event (
+  trace TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
+  state TEXT NOT NULL, at INTEGER NOT NULL DEFAULT(unixepoch()),
+  PRIMARY KEY(trace,state)
+) STRICT;
+CREATE TRIGGER immutable_event BEFORE UPDATE ON desk_event
+BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER retain_event BEFORE DELETE ON desk_event
+BEGIN SELECT RAISE(ABORT,'retained'); END;

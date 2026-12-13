@@ -1,0 +1,66 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {createDesk} from './service.mjs';
+import {mailClient} from './provider.mjs';
+
+const algorithm={name:'RSASSA-PKCS1-v1_5',hash:'SHA-256',modulusLength:2048,publicExponent:new Uint8Array([1,0,1])};
+const pair=await crypto.subtle.generateKey(algorithm,true,['sign','verify']);
+const publicKey=await crypto.subtle.exportKey('jwk',pair.publicKey);
+const part=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+const root='https://desk.example.invalid',issuer='https://test.cloudflareaccess.com';
+const operator='founder@example.invalid', business='office@example.invalid';
+async function call(message,overrides={},config={}){
+  const head=part({kid:'fixture',alg:'RS256'})+'.'+part({aud:['desk'],iss:issuer,sub:'user',type:'app',
+    email:operator,exp:Math.floor(Date.now()/1000)+100,...overrides});
+  const signature=await crypto.subtle.sign(algorithm,pair.privateKey,Buffer.from(head));
+  const assertion=head+'.'+Buffer.from(signature).toString('base64url');
+  const mock=async(url,opts)=>{
+    assert.equal(opts.method,'GET');
+    const response=data=>Response.json({data});
+    if(url.endsWith('/me'))return response({mailboxes:[{resourceId:'test',address:'hello@muffindata.online'}]});
+    if(url.endsWith('/folders'))return response(['INBOX','INBOX.Sent','INBOX.Junk','INBOX.Trash','INBOX.Drafts',
+      'INBOX.Sellers','INBOX.Client Communication','INBOX.Frontier Labs'].map((path,i)=>({path,messageCount:i?0:2})));
+    const records=[54,7].map(uid=>({uid,path:'INBOX',messageId:'id'+uid,inReplyTo:null,
+      from:{address:'from'+uid+'@example.invalid'},to:[],cc:[],bcc:[],subject:'subject'+uid}));
+    if(url.includes('/messages?'))return Response.json({data:records,pagination:{page:1,perPage:100,totalPages:1,total:2}});
+    if(url.endsWith('/7/text'))return response({text:'fixture'});
+    if(url.endsWith('/7'))return response(records[1]);
+    throw Error('unexpected provider operation');
+  };
+  const service=createDesk(mock,async()=>Response.json({keys:[{...publicKey,kid:'fixture',alg:'RS256'}]}));
+  const req=new Request(root+'/mcp',{method:'POST',headers:{'content-type':'application/json','cf-access-jwt-assertion':assertion},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,...message})});
+  return service.fetch(req,{DESK_ENABLED:'true',DESK_ORIGIN:root,ACCESS_ISSUER:issuer,DESK_AUD:'desk',READER_AUD:'reader',
+    DESK_OPERATOR:operator,DESK_BUSINESS:business,MAILBOX_ID:'test',MAIL_TOKEN:'fixture',
+    CLOSED_ID_HASH:createHash('sha256').update('id54').digest('hex'),
+    DESK_DB:{prepare:()=>({bind:()=>({run:async()=>({success:true})})})},...config});
+}
+const list={method:'tools/list'};
+const invoke=(name,args)=>({method:'tools/call',params:{name,arguments:args}});
+for(const [key,claims] of Object.entries({wrong:{email:'other@example.invalid'},expired:{exp:1},reader:{aud:['reader']},
+  shared:{aud:['desk','reader']},machine:{common_name:'service'},issuer:{iss:root}}))
+  test('management rejects '+key,async()=>assert.equal((await call(list,claims)).status,403));
+const manage={MANAGEMENT_ENABLED:'true',INTERACTIVE_PROOF:{verify:async()=>false}};
+test('only operator can request management with interactive verification',async()=>{
+  for(const [claims,env,n] of [[{},manage,7],[{email:business},manage,5],[{}, {},5]]){
+    const names=(await (await call(list,claims,env)).json()).result.tools.map(x=>x.name);
+    assert.equal(names.length,n);assert.ok(!names.some(x=>/send|forward|dispatch/.test(x)));
+  }
+  assert.equal((await call(invoke('desk_manage',{reference:'a'.repeat(64),operation:{action:'folder',name:'Desk-Ok'}}),{},manage)).status,403);
+});
+test('read tools filter closed thread and validate exact message identity',async()=>{
+  for(const [name,args] of [['desk_list',{folder:'INBOX',page:1}],['desk_search',{field:'from',value:'from7@example.invalid'}],
+    ['desk_read',{folder:'INBOX',uid:7,messageId:'id7'}],['desk_thread',{folder:'INBOX',uid:7,messageId:'id7'}]]){
+    const r=await (await call(invoke(name,args))).json();
+    assert.match(r.result.content[0].text,/id7/);assert.doesNotMatch(r.result.content[0].text,/id54/);
+  }
+  for(const uid of [54,8])assert.ok((await (await call(invoke('desk_read',{folder:'INBOX',uid,messageId:'id'+uid}))).json()).error);
+});
+test('provider refuses send endpoints, redirects to other origins and traversal',async()=>{
+  let attempts=0;
+  const api=mailClient('test','fixture',()=>{attempts++});
+  for(const url of [api.base+'/send',api.base+'/drafts/1/send','https://other.invalid/me',api.base+'/folders/../messages/flags'])
+    await assert.rejects(api.post(url,{}));
+  assert.equal(attempts,0);
+});
