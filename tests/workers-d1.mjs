@@ -1524,3 +1524,11 @@ test('Only the operator can import STOP from the verified sender and it blocks a
   assert.equal((await replyPath('reserve', { reply_id })).status, 409);
   assert.equal(dispatches.length, 0);
 });
+
+test('A complaint on a tagged address blocks a previously approved base recipient', async () => {
+  const reply_id = await approveReply();
+  await db.prepare("INSERT INTO email_suppressions (suppression_id,scope,email_norm,suppression_key,reason,source) VALUES ('tag_test','email',?1,?1,'spam_complaint','fixture')")
+    .bind('sender+support@example.test').run();
+  assert.equal((await replyPath('reserve', { reply_id })).status, 409);
+  assert.equal(dispatches.length, 0);
+});

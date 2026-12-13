@@ -85,6 +85,20 @@ export const REASON_CODES = Object.freeze({
 /* Normalisation helpers                                              */
 /* ------------------------------------------------------------------ */
 
+// Conservative blocking only. Never use a tag-stripped key to authorize, route or merge.
+// SQL expressions here are fixed column names or placeholders, never user data.
+export function sameSuppressionMailbox(left, right) {
+  const key = col => `lower(CASE WHEN instr(${col}, '+') BETWEEN 2 AND instr(${col}, '@') - 1
+    THEN substr(${col}, 1, instr(${col}, '+') - 1) || substr(${col}, instr(${col}, '@'))
+    ELSE ${col} END)`;
+  return `(${key(left)} = ${key(right)})`;
+}
+
+function checkedRows(result) {
+  if (result?.success !== true || !Array.isArray(result.results)) throw new Error('screening_unavailable');
+  return result.results;
+}
+
 export function normalizeEmail(value) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim().toLowerCase();
@@ -212,13 +226,13 @@ export async function screenSuppression(db, emailNorm, domainNorm) {
       `SELECT suppression_id, scope, reason, status, email_norm, domain_norm
          FROM email_suppressions
         WHERE status IN ('active','pending_reverification')
-          AND ( (scope = 'email'  AND email_norm  = ?1)
+          AND ( (scope = 'email'  AND ${sameSuppressionMailbox('email_norm', '?1')})
              OR (scope = 'domain' AND domain_norm = ?2) )`
     )
     .bind(emailNorm, domainNorm)
     .all();
 
-  const list = rows?.results ?? [];
+  const list = checkedRows(rows);
   if (list.length === 0) return { blocked: false, reasons: [], rows: [] };
 
   const reasons = [];
@@ -319,7 +333,7 @@ export async function screenDuplicates(db, { emailNorm, domainNorm, companyName,
   const byEmail = await db
     .prepare(
       `SELECT prospect_id, qualification_status FROM prospect_queue
-        WHERE business_email_norm = ?1 AND prospect_id <> ?2`
+        WHERE ${sameSuppressionMailbox('business_email_norm', '?1')} AND prospect_id <> ?2`
     )
     .bind(emailNorm, self)
     .all();
@@ -333,7 +347,7 @@ export async function screenDuplicates(db, { emailNorm, domainNorm, companyName,
     .all();
 
   const crmEmail = await db
-    .prepare(`SELECT email, hubspot_contact_id FROM crm_lead_links WHERE email = ?1 COLLATE NOCASE`)
+    .prepare(`SELECT email, hubspot_contact_id FROM crm_lead_links WHERE ${sameSuppressionMailbox('email', '?1')}`)
     .bind(emailNorm)
     .all();
 
@@ -345,10 +359,10 @@ export async function screenDuplicates(db, { emailNorm, domainNorm, companyName,
     .bind(domainNorm)
     .all();
 
-  const emailHits = byEmail?.results ?? [];
-  const domainHits = byDomain?.results ?? [];
-  const crmEmailHits = crmEmail?.results ?? [];
-  const crmDomainHits = crmDomain?.results ?? [];
+  const emailHits = checkedRows(byEmail);
+  const domainHits = checkedRows(byDomain);
+  const crmEmailHits = checkedRows(crmEmail);
+  const crmDomainHits = checkedRows(crmDomain);
 
   const reasons = [];
   if (emailHits.length > 0 || crmEmailHits.length > 0) reasons.push(REASON_CODES.CONTACT_DUPLICATE);
@@ -633,12 +647,12 @@ const CURRENT_PROSPECT = `
   AND (p.next_eligible_contact_at IS NULL OR julianday(p.next_eligible_contact_at) <= julianday(?1))
   AND NOT EXISTS (SELECT 1 FROM email_suppressions s
     WHERE s.status IN ('active','pending_reverification') AND
-      ((s.scope = 'email' AND s.email_norm = p.business_email_norm) OR
+      ((s.scope = 'email' AND ${sameSuppressionMailbox('s.email_norm', 'p.business_email_norm')}) OR
        (s.scope = 'domain' AND s.domain_norm IN (p.company_domain_norm,
           substr(p.business_email_norm, instr(p.business_email_norm, '@') + 1)))))
   AND NOT EXISTS (SELECT 1 FROM prospect_queue d WHERE d.prospect_id <> p.prospect_id
-    AND (d.business_email_norm = p.business_email_norm OR d.company_domain_norm = p.company_domain_norm))
-  AND NOT EXISTS (SELECT 1 FROM crm_lead_links c WHERE c.email = p.business_email_norm COLLATE NOCASE)
+    AND (${sameSuppressionMailbox('d.business_email_norm', 'p.business_email_norm')} OR d.company_domain_norm = p.company_domain_norm))
+  AND NOT EXISTS (SELECT 1 FROM crm_lead_links c WHERE ${sameSuppressionMailbox('c.email', 'p.business_email_norm')})
   AND NOT EXISTS (SELECT 1 FROM crm_duplicate_review c
     WHERE c.match_type = 'domain' AND c.match_key = p.company_domain_norm
       AND c.status IN ('open','confirmed_duplicate','merged_manually'))

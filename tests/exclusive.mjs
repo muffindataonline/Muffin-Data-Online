@@ -109,3 +109,12 @@ test('A competing manual copy or inconsistent thread index blocks reconciliation
     assert.deepEqual(queries,[{body:'Reference: '+msg.outreach_id},{header:'In-Reply-To:'+source.messageId}]);
   }
 });
+
+test('Malformed suppression and duplicate results cannot establish clearance', async () => {
+  const {screenSuppression,screenDuplicates} = await import('../worker/outreach-governance.js');
+  for (const result of [null, {success:true}, {success:false,results:[]}, {success:true,results:{}}]) {
+    const db = {prepare:()=>({bind:()=>({all:async()=>result})})};
+    await assert.rejects(screenSuppression(db,to,'example.test'),/screening_unavailable/);
+    await assert.rejects(screenDuplicates(db,{emailNorm:to,domainNorm:'example.test'}),/screening_unavailable/);
+  }
+});

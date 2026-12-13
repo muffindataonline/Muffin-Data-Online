@@ -31,7 +31,9 @@ async function authorize(request, env, fetchKeys) {
   const assertion = request.headers.get("cf-access-jwt-assertion");
   const issuer = env.MAILBOX_ACCESS_ISSUER;
   if (!assertion || assertion.length > 8192 || !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer ?? "") ||
-      !env.MAILBOX_ACCESS_AUDIENCE || !env.MAILBOX_ACCESS_READER) return false;
+      !env.MAILBOX_ACCESS_AUDIENCE || typeof env.MAILBOX_ACCESS_READER !== "string") return false;
+  const readers = env.MAILBOX_ACCESS_READER.split(",").map(item => item.trim().toLowerCase());
+  if (readers.some(item => !/^[^@,\s*]+@[^@,\s*]+$/.test(item))) return false;
   try {
     const parts = assertion.split(".");
     if (parts.length !== 3) return false;
@@ -42,7 +44,7 @@ async function authorize(request, env, fetchKeys) {
     const now = Math.floor(Date.now() / 1000);
     if (alg !== "RS256" || typeof kid !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(kid) || claims.iss !== issuer ||
         !Array.isArray(claims.aud) || !claims.aud.includes(env.MAILBOX_ACCESS_AUDIENCE) ||
-        typeof claims.email !== "string" || claims.email.toLowerCase() !== env.MAILBOX_ACCESS_READER.toLowerCase() ||
+        typeof claims.email !== "string" || !readers.includes(claims.email.toLowerCase()) ||
         typeof claims.sub !== "string" || !claims.sub || !Number.isInteger(claims.exp) || claims.exp <= now ||
         (claims.nbf !== undefined && (!Number.isInteger(claims.nbf) || claims.nbf > now))) return false;
     const response = await fetchKeys(issuer + "/cdn-cgi/access/certs", { redirect: "manual", signal: AbortSignal.timeout(3000) });

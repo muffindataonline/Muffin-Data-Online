@@ -100,3 +100,22 @@ test("disabled configuration and mismatched provider mailbox fail closed", async
   assert.equal(requests.length, 1);
   assert.ok(requests[0].endsWith("/me"));
 });
+
+test("two exact readers retain read access and malformed lists grant none", async () => {
+  const { requests, invoke } = mocks();
+  const runtime = { ...env, MAILBOX_ACCESS_READER: "Reader@example.test, delegate@example.test" };
+  const delegate = await token({ email: "Delegate@example.test" });
+  for (const caller of [valid, delegate]) {
+    for (const folder of ["INBOX", "INBOX.Sent"]) {
+      const response = await invoke(call("list_mailbox_messages", { folder }), caller, { runtime });
+      assert.ok((await response.json()).result);
+    }
+  }
+  const before = requests.length;
+  const outsider = await token({ email: "otherdelegate@example.test" });
+  assert.equal((await invoke({}, outsider, { runtime })).status, 401);
+  for (const bad of ["reader@example.test,", "reader@example.test,*@example.test", true]) {
+    assert.equal((await invoke({}, valid, { runtime: { ...env, MAILBOX_ACCESS_READER: bad } })).status, 401);
+  }
+  assert.equal(requests.length, before);
+});

@@ -1,5 +1,5 @@
 import { controlledDraft, requestsStop } from "./meeting-template.js";
-import { campaignPhase, CAMPAIGN, newId, normalizeEmail, verifiedCrmAtWrite, verifiedCrmSnapshot } from "./outreach-governance.js";
+import { sameSuppressionMailbox, campaignPhase, CAMPAIGN, newId, normalizeEmail, verifiedCrmAtWrite, verifiedCrmSnapshot } from "./outreach-governance.js";
 import { classifyDispatchResult, validCommercialMessage, validContentHash, validMessageId } from "./hostinger-mail.js";
 import { checkInboxCrmLink, requestTransport } from "./hostinger-intake.js";
 import { sha256 } from "./mail-http.js";
@@ -7,8 +7,12 @@ import { matchesWrittenSend, WRITTEN_REVIEW_PREFIX } from './written-reply-once.
 
 const LIVE_STATES = "('reserved','sending','accepted','ambiguous','failed','expired')";
 const CLEAR_SUPPRESSIONS = `NOT EXISTS (
+  SELECT 1 FROM crm_duplicate_review d WHERE d.match_type='domain'
+    AND d.match_key=substr(r.recipient, instr(r.recipient, '@') + 1)
+    AND d.status IN ('open','confirmed_duplicate','merged_manually')
+) AND NOT EXISTS (
   SELECT 1 FROM email_suppressions s WHERE s.status IN ('active','pending_reverification') AND
-    ((s.scope = 'email' AND s.email_norm = r.recipient) OR
+    ((s.scope = 'email' AND ${sameSuppressionMailbox('s.email_norm', 'r.recipient')}) OR
      (s.scope = 'domain' AND s.domain_norm = substr(r.recipient, instr(r.recipient, '@') + 1)))
 )`;
 const SOURCE_CURRENT = `EXISTS (
