@@ -38,7 +38,7 @@ function mailboxKey(address){
 }
 function checkSource(headers,index,args,protectedIdHash) {
   need(!headers.some(m=>m.path==='INBOX'&&m.uid===54));
-  need(!headers.some(m=>digest(m.messageId)===protectedIdHash||digest(m.inReplyTo||'')===protectedIdHash));
+  need(!headers.some(m=>digest(m.messageId)===protectedIdHash));
   if(args.uid===54)return need(false);
   if(!args.uid)return;
   const thread=index(args.folder,args.uid);
@@ -74,19 +74,14 @@ async function inspect(name,args,provider,resourceId,closedHash) {
     }
   },resourceId);
   const index=indexSnapshot(snapshot.rows,snapshot.totals);
-  const closed=headers.find(m=>m.path==='INBOX' && m.uid===54);
-  need(closed && digest(closed.messageId)===closedHash && index('INBOX',54).state==='closed');
-  const address=a=>a?.address?.trim().toLowerCase();
-  const blocked=address(closed.from);
-  need(blocked);
+  need(!headers.some(m=>digest(m.messageId)===closedHash));
   const byId=new Map(headers.map(m=>[m.messageId,m]));
-  const eligible=m=> {
+  const eligible=m=>{
     const thread=index(m.path,m.uid);
     return thread.state==='linked_only' && thread.nodes.every(n=>{
       const h=byId.get(n.id);
-      if(!h.subject || !closed.subject || h.subject.trim().toLowerCase().replace(/^(?:(?:re|fw|fwd):\s*)+/,'')===
-         closed.subject.trim().toLowerCase().replace(/^(?:(?:re|fw|fwd):\s*)+/,''))return false;
-      return ![h.from,...h.to,...h.cc,...h.bcc,...[h.replyTo].flat()].some(a=>mailboxKey(address(a))===mailboxKey(blocked));
+      return !!h && digest(h.messageId)!==closedHash && digest(h.inReplyTo||'')!==closedHash &&
+        !!h.subject && !!h.from && Array.isArray(h.to) && Array.isArray(h.cc) && Array.isArray(h.bcc);
     });
   };
   const pick=m=>({folder:m.path,uid:m.uid,messageId:m.messageId,inReplyTo:m.inReplyTo,
