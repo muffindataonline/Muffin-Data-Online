@@ -22,8 +22,9 @@ jobs:
           APPROVED_SHA: ${{ vars.D1_PROBE_APPROVED_SHA }}
         run: |
           exec python3 -I - <<'PY'
-          import json, os, re, secrets, sys, uuid
+          import json, os, re, secrets, sys, uuid, time
           from urllib import request, error
+          sys.stdout.reconfigure(line_buffering=True)
           account = 'ae15894c15258b20de48c9e9c524f21d'
           base = '/accounts/' + account + '/d1/database'
           expected = {
@@ -62,6 +63,9 @@ jobs:
               print('BLOCKED HTTP', int(status), 'provider code', code, flush=True)
               raise ValueError()
 
+          class InventoryCountError(ValueError):
+              pass
+
           def api(path, method='GET', body=None):
               data = None if body is None else json.dumps(body).encode()
               req = request.Request('https://api.cloudflare.com/client/v4' + path, data=data,
@@ -83,8 +87,9 @@ jobs:
               result = payload['result']
               if path.startswith(base + '?'):
                   info = payload['result_info']
-                  require(isinstance(result, list) and info['page'] == 1
-                          and info['count'] == info['total_count'] == len(result))
+                  require(isinstance(result, list) and info['page'] == 1)
+                  if not info['count'] == info['total_count'] == len(result):
+                      raise InventoryCountError()
               return result
 
           def inventory():
@@ -93,7 +98,25 @@ jobs:
               require(len(ids) == len(rows) and len(set(ids.values())) == len(rows))
               return ids
 
+          def snapshot(stage, stale=None):
+              # Only repeat GETs. Never accept partial metadata or infer a receipt.
+              for attempt in range(3):
+                  print('CHECK', stage, attempt + 1, flush=True)
+                  try:
+                      current = inventory()
+                  except (InventoryCountError, TimeoutError) as exc:
+                      print('INVENTORY', 'count mismatch' if isinstance(exc, InventoryCountError)
+                            else 'timeout', flush=True)
+                      if attempt == 2:
+                          raise
+                  else:
+                      if current != stale or attempt == 2:
+                          return current
+                      print('INVENTORY unchanged since mutation', flush=True)
+                  time.sleep(1 << attempt)
+
           def verify():
+              print('CHECK initial inventory', flush=True)
               original = inventory()
               require(set(original) == expected)
               print('PASS authenticated account and four original IDs')
@@ -118,31 +141,50 @@ jobs:
 
               # Enter cleanup BEFORE create. An ambiguous POST is never retried.
               try:
+                  print('CHECK create request', flush=True)
                   item = api(base, 'POST', {'name': name})
+                  print('CHECK create receipt', flush=True)
                   candidate = str(uuid.UUID(item['uuid']))
                   require(item['uuid'] == candidate and candidate not in expected and item['name'] == name)
                   uid = candidate
+                  print('PASS trusted create receipt', flush=True)
+                  print('CHECK post-create identity', flush=True)
                   identity()
-                  require(inventory() == {**original, uid: name})
+                  require(snapshot('post-create inventory', original) == {**original, uid: name})
                   print('PASS create and identity')
+                  print('CHECK table creation', flush=True)
                   sql('CREATE TABLE probe (id INTEGER PRIMARY KEY, marker TEXT NOT NULL) STRICT', [])
+                  print('CHECK synthetic insert', flush=True)
                   marker = secrets.token_hex(16)
                   require(sql('INSERT INTO probe VALUES (1,?)', [marker])['meta']['changes'] == 1)
                   print('PASS synthetic write')
+                  print('CHECK synthetic readback', flush=True)
                   require(sql('SELECT marker FROM probe WHERE id=1', [])['results'] == [{'marker': marker}])
                   print('PASS synthetic readback')
+              except Exception:
+                  print('BLOCKED primary check failed before cleanup', flush=True)
+                  raise
               finally:
+                  deleted = False
                   try:
                       if uid is not None and not disputed:
                           # Only the create receipt can supply the ID. Confirm ownership again.
-                          require(inventory() == {**original, uid: name})
+                          require(snapshot('cleanup inventory', original) == {**original, uid: name})
+                          print('CHECK cleanup identity', flush=True)
                           identity()
+                          print('CHECK delete request', flush=True)
                           api(base + '/' + uid, 'DELETE')
-                          print('PASS deletion acknowledged')
+                          deleted = True
+                          print('PASS deletion acknowledged', flush=True)
+                      else:
+                          print('BLOCKED no trusted identity for deletion', flush=True)
+                  except Exception:
+                      print('BLOCKED cleanup failed', flush=True)
+                      raise
                   finally:
                       # Detection only. Never infer ownership or retry a mutation from a list.
                       try:
-                          final = inventory()
+                          final = snapshot('final inventory', {**original, uid: name} if deleted else None)
                       except Exception:
                           print('BLOCKED final inventory unavailable, manual inspection required')
                           raise
