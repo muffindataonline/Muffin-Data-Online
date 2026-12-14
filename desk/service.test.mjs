@@ -66,6 +66,9 @@ test('provider refuses send endpoints, redirects to other origins and traversal'
   const api=mailClient('test','fixture',()=>{attempts++});
   for(const url of [api.base+'/send',api.base+'/drafts/1/send','https://other.invalid/me',api.base+'/folders/../messages/flags'])
     await assert.rejects(api.post(url,{}));
+  const search=api.base+'/folders/INBOX/messages/search?page=1&perPage=100&sort=-uid';
+  await assert.rejects(api.post(search,{uid:'54'}));
+  await assert.rejects(api.post(search,{}));
   assert.equal(attempts,0);
 });
 test('business requires explicit enable and separate proof, reader audience always denied',async()=>{
