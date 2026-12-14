@@ -16,16 +16,20 @@ async function call(message,overrides={},config={}){
   const signature=await crypto.subtle.sign(algorithm,pair.privateKey,Buffer.from(head));
   const assertion=head+'.'+Buffer.from(signature).toString('base64url');
   const mock=async(url,opts)=>{
-    assert.equal(opts.method,'GET');
     const response=data=>Response.json({data});
-    if(url.endsWith('/me'))return response({mailboxes:[{resourceId:'test',address:'hello@muffindata.online'}]});
-    if(url.endsWith('/folders'))return response(['INBOX','INBOX.Sent','INBOX.Junk','INBOX.Trash','INBOX.Drafts',
-      'INBOX.Sellers','INBOX.Client Communication','INBOX.Frontier Labs'].map((path,i)=>({path,messageCount:i?0:2})));
-    const records=[54,7].map(uid=>({uid,path:'INBOX',messageId:'id'+uid,inReplyTo:null,
+    if(url.endsWith('/me')){assert.equal(opts.method,'GET');return response({mailboxes:[{resourceId:'test',address:'hello@muffindata.online'}]})}
+    if(url.endsWith('/folders')){assert.equal(opts.method,'GET');return response(['INBOX','INBOX.Sent','INBOX.Junk','INBOX.Trash','INBOX.Drafts',
+      'INBOX.Sellers','INBOX.Client Communication','INBOX.Frontier Labs'].map((path,i)=>({path,messageCount:i?0:2})))}
+    const records=[7].map(uid=>({uid,path:'INBOX',messageId:'id'+uid,inReplyTo:null,
       from:{address:'from'+uid+'@example.invalid'},to:[],cc:[],bcc:[],subject:'subject'+uid}));
-    if(url.includes('/messages?'))return Response.json({data:records,pagination:{page:1,perPage:100,totalPages:1,total:2}});
+    if(url.includes('/messages/search?')){
+      assert.equal(opts.method,'POST');
+      assert.deepEqual(JSON.parse(opts.body),{uid:'1:53,55:*'});
+      return Response.json({data:records,pagination:{page:1,perPage:100,totalPages:1,total:1}});
+    }
+    assert.equal(opts.method,'GET');
     if(url.endsWith('/7/text'))return response({text:'fixture'});
-    if(url.endsWith('/7'))return response(records[1]);
+    if(url.endsWith('/7'))return response(records[0]);
     throw Error('unexpected provider operation');
   };
   const service=createDesk(mock,async()=>Response.json({keys:[{...publicKey,kid:'fixture',alg:'RS256'}]}));
