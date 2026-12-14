@@ -6,10 +6,12 @@ export function mailClient(id,token,transport=fetch) {
   const base=origin+'/mailboxes/'+id;
   async function request(method,url,body) {
     const path=url.slice(base.length);
+    const safeSearch=method==='POST'&&(/^\/folders\/[\w.%~-]+\/messages\/search\?page=\d+&perPage=100&sort=-uid$/.test(path)&&body?.uid==='1:53,55:*');
     if (!(url===origin+'/me' && method==='GET') && (!url.startsWith(base+'/') ||
         /(?:\.\.|%2f|%5c|%2e|[\x00-\x20\\#])/i.test(path) ||
         !(method==='GET' && /^\/folders(?:\/[\w.%~-]+\/messages(?:\?page=\d+&perPage=100&sort=-uid|\/\d+(?:\/text)?)?)?$/.test(path) ||
-          method==='POST' && ((/^\\/folders\\/[\\w.%~-]+\\/messages\\/search\\?page=\\d+&perPage=100&sort=-uid$/.test(path)&&body?.uid==='1:53,55:*') || /^\\/(?:drafts|folders|folders\\/[\\w.%~-]+\\/messages\\/(?:flags|\\d+\\/move))$/.test(path)) ||
+          safeSearch ||
+          method==='POST' && /^\/(?:drafts|folders|folders\/[\w.%~-]+\/messages\/(?:flags|\d+\/move))$/.test(path) ||
           method==='PUT' && /^\/drafts\/\d+$/.test(path)))) throw Error('unsupported route');
     const res=await transport(url,{method,redirect:'error',signal:AbortSignal.timeout(5000),
       headers:{authorization:'Bearer '+token,accept:'application/json','content-type':'application/json'},
