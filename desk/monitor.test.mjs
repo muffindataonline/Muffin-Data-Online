@@ -100,3 +100,22 @@ test('monitor records evidence gaps, never forwards mail or turns a CRM match in
   const record=db.prepare('SELECT disposition,preview FROM monitor_item').get();
   assert.equal(record.disposition,'draft_review');assert.equal(record.preview,proposal('buyer'));
 });
+
+import {runCycle} from './cycle.mjs';
+test('one poll per slot, replay denied, two consecutive checkpoints',async()=>{
+  const {env,db,transport}=fixture();
+  const tick=t=>runCycle(env.MONITOR_DB,t,()=>poll(env,t,transport));
+  assert.deepEqual((await Promise.all([tick(slot),tick(slot)])).sort(),['complete','skipped']);
+  assert.equal(await tick(slot+900000),'complete');
+  assert.equal(await tick(slot),'skipped');
+  assert.equal(db.prepare("SELECT count(*) n FROM monitor_attempt WHERE state='complete'").get().n,2);
+});
+test('crash recovery, redacted failure and safe same-slot restart',async()=>{
+  const {env,db,transport}=fixture();
+  db.prepare("INSERT INTO monitor_attempt(token,slot,state,started) VALUES('expired',?,'running',unixepoch()-1801)").run(slot);
+  await assert.rejects(runCycle(env.MONITOR_DB,slot,async()=>{throw Error('private fixture')}));
+  assert.equal(await runCycle(env.MONITOR_DB,slot,()=>poll(env,slot,transport)),'complete');
+  const audit=db.prepare('SELECT * FROM monitor_attempt ORDER BY rowid').all();
+  assert.deepEqual(audit.map(x=>x.state),['expired','failed','complete']);
+  assert.ok(!JSON.stringify(audit).includes('private fixture'));
+});
