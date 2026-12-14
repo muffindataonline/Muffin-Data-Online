@@ -16,16 +16,22 @@ async function call(message,overrides={},config={}){
   const signature=await crypto.subtle.sign(algorithm,pair.privateKey,Buffer.from(head));
   const assertion=head+'.'+Buffer.from(signature).toString('base64url');
   const mock=async(url,opts)=>{
-    assert.equal(opts.method,'GET');
     const response=data=>Response.json({data});
-    if(url.endsWith('/me'))return response({mailboxes:[{resourceId:'test',address:'hello@muffindata.online'}]});
-    if(url.endsWith('/folders'))return response(['INBOX','INBOX.Sent','INBOX.Junk','INBOX.Trash','INBOX.Drafts',
-      'INBOX.Sellers','INBOX.Client Communication','INBOX.Frontier Labs'].map((path,i)=>({path,messageCount:i?0:2})));
-    const records=[54,7].map(uid=>({uid,path:'INBOX',messageId:'id'+uid,inReplyTo:null,
+    if(url.endsWith('/me')){assert.equal(opts.method,'GET');return response({mailboxes:[{resourceId:'test',address:'hello@muffindata.online'}]})}
+    if(url.endsWith('/folders')){assert.equal(opts.method,'GET');return response(['INBOX','INBOX.Sent','INBOX.Junk','INBOX.Trash','INBOX.Drafts',
+      'INBOX.Sellers','INBOX.Client Communication','INBOX.Frontier Labs'].map((path,i)=>({path,messageCount:i?0:2})))}
+    const records=[7].map(uid=>({uid,path:'INBOX',messageId:'id'+uid,inReplyTo:null,
       from:{address:'from'+uid+'@example.invalid'},to:[],cc:[],bcc:[],subject:'subject'+uid}));
-    if(url.includes('/messages?'))return Response.json({data:records,pagination:{page:1,perPage:100,totalPages:1,total:2}});
+    if(url.includes('/messages/search?')){
+      assert.equal(opts.method,'POST');
+      assert.deepEqual(JSON.parse(opts.body),{uid:'1:53,55:*'});
+      const path=decodeURIComponent(new URL(url).pathname.split('/').at(-3));
+      const data=records.filter(m=>m.path===path);
+      return Response.json({data,pagination:{page:1,perPage:100,totalPages:Math.ceil(data.length/100),total:data.length}});
+    }
+    assert.equal(opts.method,'GET');
     if(url.endsWith('/7/text'))return response({text:'fixture'});
-    if(url.endsWith('/7'))return response(records[1]);
+    if(url.endsWith('/7'))return response(records[0]);
     throw Error('unexpected provider operation');
   };
   const service=createDesk(mock,async()=>Response.json({keys:[{...publicKey,kid:'fixture',alg:'RS256'}]}));
@@ -62,6 +68,9 @@ test('provider refuses send endpoints, redirects to other origins and traversal'
   const api=mailClient('test','fixture',()=>{attempts++});
   for(const url of [api.base+'/send',api.base+'/drafts/1/send','https://other.invalid/me',api.base+'/folders/../messages/flags'])
     await assert.rejects(api.post(url,{}));
+  const search=api.base+'/folders/INBOX/messages/search?page=1&perPage=100&sort=-uid';
+  await assert.rejects(api.post(search,{uid:'54'}));
+  await assert.rejects(api.post(search,{}));
   assert.equal(attempts,0);
 });
 test('business requires explicit enable and separate proof, reader audience always denied',async()=>{

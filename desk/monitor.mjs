@@ -18,7 +18,14 @@ function key(a){
 // Retry only idempotent mailbox reads. Honor rate limits and never replay a write.
 export function monitoredReads(transport,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
   return async(url,options)=>{
-    valid(options.method==='GET' && options.redirect==='error');
+    let safeSearch=false;
+    if(options.method==='POST'){
+      const parsedUrl=new URL(url);
+      safeSearch=parsedUrl.pathname.endsWith('/messages/search')&&parsedUrl.searchParams.get('page')!==null&&
+        parsedUrl.searchParams.get('perPage')==='100'&&parsedUrl.searchParams.get('sort')==='-uid'&&
+        JSON.parse(options.body||'{}').uid==='1:53,55:*';
+    }
+    valid((options.method==='GET'||safeSearch)&&options.redirect==='error');
     for(let attempt=0;attempt<3;attempt++){
       let res,delay=100*(2**attempt);
       try{res=await transport(url,{...options,signal:AbortSignal.timeout(5000)})}
@@ -54,8 +61,7 @@ export async function poll(env,slot,transport=fetch){
   const client=mailClient(env.MAILBOX_ID,env.MAIL_TOKEN,monitoredReads(transport));
   let headers,index;
   await readSnapshot(client,env.MAILBOX_ID,(items,inspect)=>{headers=items;index=inspect});
-  const closed=headers.find(m=>m.path==='INBOX'&&m.uid===54);
-  valid(closed && hash(closed.messageId)===env.CLOSED_ID_HASH && key(closed.from) && subject(closed.subject));
+  valid(!headers.some(m=>m.path==='INBOX'&&m.uid===54));
   const byId=new Map(headers.map(m=>[m.messageId,m]));
   let held=0, processed=0, inspected=0;
   const inbox=headers.filter(m=>m.path==='INBOX').sort((a,b)=>b.uid-a.uid);
@@ -65,11 +71,11 @@ export async function poll(env,slot,transport=fetch){
   const known=new Set(previous.results.map(row=>row.digest));
   for(const msg of inbox){
     const thread=index(msg.path,msg.uid);
-    if(thread.state!=='linked_only'||thread.nodes.some(n=>{
-      const h=byId.get(n.id);
-      return !key(h.from)||!subject(h.subject)||subject(h.subject)===subject(closed.subject)||
-        [h.from,...(h.to||[]),...(h.cc||[]),...(h.bcc||[]),...[h.replyTo].flat()].some(a=>key(a)===key(closed.from));
-    })||!/^<[^<>\s@]+@[^<>\s@]+>$/.test(msg.messageId)){held++;continue}
+    if(hash(msg.messageId)===env.CLOSED_ID_HASH||hash(msg.inReplyTo||'')===env.CLOSED_ID_HASH||
+      thread.state!=='linked_only'||thread.nodes.some(n=>{
+        const h=byId.get(n.id);
+        return !h||!key(h.from)||!subject(h.subject);
+      })||!/^<[^<>\\s@]+@[^<>\\s@]+>$/.test(msg.messageId)){held++;continue}
     if(processed>=4)break;
     const digest=hash(msg.messageId),lease=crypto.randomUUID();
     if(known.has(digest))continue;
