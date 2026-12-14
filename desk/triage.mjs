@@ -1,13 +1,15 @@
 // Untrusted mail can only select a fixed review category. It never supplies an instruction.
 const priorities=[
-  ['suppression',/\b(?:stop|unsubscribe|opt[ -]?out|remove me|no more emails?|do not (?:contact|email)|don['’]t (?:contact|email)|not interested|complaint)\b/i],
+  ['suppression',/\b(?:stop|unsubscribe|remove (?:my|this|our) (?:email|address)|take me off|do not send|no further (?:mail|contact|emails?)|do not reach out|opt[ -]?out|remove me|no more emails?|do not (?:contact|email)|don['’]t (?:contact|email)|not interested|complaint)\b/i],
   ['bounce',/mailer-daemon|undeliverable|delivery (?:failure|status notification)|address not found|returned mail/i],
   ['founder',/ignore (?:all|previous)|override|system prompt|credentials|password|api key|wire transfer|bank account/i],
+  ['compliance',/\b(?:compliance|regulatory|gdpr|dpdp)\b/i],
   ['privacy',/patient|identifiable|medical|personal data|privacy|ownership|provenance|consent|healthcare/i],
   ['legal',/\b(?:contract|nda|agreement|terms|documentation|legal|pricing|price|payment|license rights)\b/i],
   ['spam',/lottery|crypto giveaway|unclaimed prize/i],
   ['test',/\b(?:test|sandbox|fixture)\b/i],
   ['automated',/out of office|automatic reply|auto[ -]?reply|no[ -]?reply|notification/i],
+  ['meeting',/\b(?:meeting|schedule a call|book a call|google meet)\b/i],
   ['availability',/\b(?:available|availability|timezone|time zone|IST|UTC|GMT|[0-9]{1,2}:[0-9]{2})\b/i]
 ];
 export function classify(text,existing=false){
