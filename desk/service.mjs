@@ -65,11 +65,14 @@ tools.push({...management,name:'desk_prepare',description:'Compute an approval f
 
 async function inspect(name,args,provider,resourceId,closedHash) {
   const headers=[];
-  const snapshot=await readSnapshot({...provider,get:async(url,opts)=>{
-    const res=await provider.get(url,opts);
-    if(url.includes('/messages?'))headers.push(...res.data);
-    return res;
-  }},resourceId);
+  const snapshot=await readSnapshot({...provider,
+    get:async(url,opts)=>provider.get(url,opts),
+    post:async(url,body,...opts)=>{
+      const res=await provider.post(url,body,...opts);
+      if(url.includes('/messages/search?'))headers.push(...res.data);
+      return res;
+    }
+  },resourceId);
   const index=indexSnapshot(snapshot.rows,snapshot.totals);
   const closed=headers.find(m=>m.path==='INBOX' && m.uid===54);
   need(closed && digest(closed.messageId)===closedHash && index('INBOX',54).state==='closed');
