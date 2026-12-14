@@ -32,16 +32,22 @@ function fixture(){
     'INBOX.Client Communication','INBOX.Frontier Labs'];
   const message=(uid,id,parent=null)=>({path:'INBOX',uid,messageId:'<'+id+'@example.invalid>',inReplyTo:parent,
     subject:id,from:{address:id+'@example.invalid'},to:[{address:'hello@muffindata.online'}],cc:[],bcc:[]});
-  const rows=[message(54,'closed'),message(55,'child', '<closed@example.invalid>'),message(56,'buyer')];
+  const rows=[message(55,'child', '<closed@example.invalid>'),message(56,'buyer')];
   let bodies=0;
   const transport=async(url,options)=>{
-    assert.equal(options.method,'GET');
     const reply=data=>Response.json({data});
-    if(url.endsWith('/me'))return reply({mailboxes:[{resourceId:'test',address:'hello@muffindata.online'}]});
-    if(url.endsWith('/folders'))return reply(folders.map((path,i)=>({path,messageCount:i?0:rows.length})));
-    if(url.includes('/messages?'))return Response.json({data:rows,pagination:{page:1,total:rows.length,totalPages:1,perPage:100}});
+    if(url.endsWith('/me')){assert.equal(options.method,'GET');return reply({mailboxes:[{resourceId:'test',address:'hello@muffindata.online'}]})}
+    if(url.endsWith('/folders')){assert.equal(options.method,'GET');return reply(folders.map((path,i)=>({path,messageCount:i?0:rows.length+1})))}
+    if(url.includes('/messages/search?')){
+      assert.equal(options.method,'POST');
+      assert.deepEqual(JSON.parse(options.body),{uid:'1:53,55:*'});
+      assert.equal(rows.some(m=>m.uid===54),false);
+      return Response.json({data:rows,pagination:{page:1,total:rows.length,totalPages:1,perPage:100}});
+    }
+    assert.notEqual(url,'https://api.mail.hostinger.com/api/v1/mailboxes/test/folders/INBOX/messages/54');
+    assert.equal(options.method,'GET');
     if(url.endsWith('/56/text')){bodies++;return reply({text:'Looking for information'})}
-    if(url.endsWith('/56'))return reply(rows[2]);
+    if(url.endsWith('/56'))return reply(rows.find(m=>m.uid===56));
     throw Error('unexpected access');
   };
   return {db,env,transport,rows,bodies:()=>bodies};
