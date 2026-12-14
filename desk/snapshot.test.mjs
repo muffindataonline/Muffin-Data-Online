@@ -4,7 +4,7 @@ import {readSnapshot} from './snapshot.mjs';
 const dirs=['INBOX','INBOX.Sent','INBOX.Trash','INBOX.Junk','INBOX.Drafts','INBOX.Sellers',
   'INBOX.Frontier Labs','INBOX.Client Communication','INBOX.Desk-Reviewed'];
 const safeInboxUids=Array.from({length:201},(_,i)=>201-i).filter(uid=>uid!==54);
-function client(change=()=>{}) {
+function client(change=()=>{},inboxCount=201) {
   let inventory=0;
   return {
     async get(url,options){
@@ -13,7 +13,7 @@ function client(change=()=>{}) {
       assert.equal(u.origin,'https://api.mail.hostinger.com');
       if(u.pathname.endsWith('/me'))return {data:{mailboxes:[{address:'hello@muffindata.online',resourceId:'synthetic'}]}};
       if(u.pathname.endsWith('/folders')){
-        const data=dirs.map((path,i)=>({path,messageCount:path==='INBOX'?201:path==='INBOX.Desk-Reviewed'?1:0}));
+        const data=dirs.map((path,i)=>({path,messageCount:path==='INBOX'?inboxCount:path==='INBOX.Desk-Reviewed'?1:0}));
         change({data,inventory:++inventory});return {data};
       }
       throw Error('unexpected GET');
@@ -38,6 +38,12 @@ test('search excludes UID 54 at the provider and retains only safe linkage metad
   assert.equal(s.rows.length,201);
   assert.equal(s.rows.some(row=>row.path==='INBOX'&&row.uid===54),false);
   assert.deepEqual(Object.keys(s.rows[0]),['path','uid','id','parent']);
+});
+test('provider-filtered inventory remains accurate if UID 54 was already absent',async()=>{
+  const s=await readSnapshot(client(()=>{},200),'synthetic');
+  assert.equal(s.totals.get('INBOX'),200);
+  assert.equal(s.rows.filter(row=>row.path==='INBOX').length,200);
+  assert.equal(s.rows.some(row=>row.path==='INBOX'&&row.uid===54),false);
 });
 for(const [name,change] of Object.entries({
   drift:({inventory,data})=>{if(inventory===2)data[0].messageCount++},
