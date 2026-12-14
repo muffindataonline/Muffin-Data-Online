@@ -75,6 +75,7 @@ async function inspect(name,args,provider,resourceId,closedHash) {
   },resourceId);
   const index=indexSnapshot(snapshot.rows,snapshot.totals);
   need(!headers.some(m=>digest(m.messageId)===closedHash));
+  const address=a=>a?.address?.trim().toLowerCase();
   const byId=new Map(headers.map(m=>[m.messageId,m]));
   const eligible=m=>{
     const thread=index(m.path,m.uid);
