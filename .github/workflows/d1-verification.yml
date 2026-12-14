@@ -10,7 +10,7 @@ jobs:
     if: >-
       github.repository == 'muffindataonline/Muffin-Data-Online' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+      github.event_name == 'workflow_dispatch' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     environment: d1-verification
     timeout-minutes: 6
@@ -21,8 +21,8 @@ jobs:
           TOKEN: ${{ secrets.MUFFIN_D1_MANAGEMENT_TOKEN }}
           APPROVED_SHA: ${{ vars.D1_PROBE_APPROVED_SHA }}
         run: |
-          python3 -I - <<'PY'
-          import json, os, secrets, sys, uuid
+          exec python3 -I - <<'PY'
+          import json, os, re, secrets, sys, uuid
           from urllib import request, error
           account = 'ae15894c15258b20de48c9e9c524f21d'
           base = '/accounts/' + account + '/d1/database'
@@ -33,59 +33,129 @@ jobs:
               '2807f35d-243a-4e3d-b32f-c879310dbd8b'
           }
           token = os.environ.pop('TOKEN', '')
-          if not token or os.environ.get('APPROVED_SHA') != os.environ['GITHUB_SHA']:
-              sys.exit('BLOCKED missing credential or unapproved revision')
+          sha = os.environ.get('GITHUB_SHA', '')
+          run = os.environ.get('GITHUB_RUN_ID', '')
+          if (not token or not re.fullmatch(r'[0-9a-f]{40}', sha)
+                  or os.environ.get('APPROVED_SHA') != sha
+                  or not re.fullmatch(r'[1-9][0-9]{0,19}', run)):
+              sys.exit('BLOCKED missing credential or unapproved run')
+
           class NoRedirect(request.HTTPRedirectHandler):
-              def redirect_request(self,*args): return None
-          client = request.build_opener(request.ProxyHandler({}),NoRedirect())
-          def require(cond):
-              if not cond: raise ValueError()
+              def redirect_request(self, *args):
+                  return None
+
+          client = request.build_opener(request.ProxyHandler({}), NoRedirect())
+
+          def require(condition):
+              if not condition:
+                  raise ValueError()
+
+          def provider_error(payload, status):
+              # Never print exception text, headers, URLs, messages or response bodies.
+              code = 0
+              try:
+                  value = payload['errors'][0]['code']
+                  if type(value) is int and 0 < value < 10**9:
+                      code = value
+              except (KeyError, IndexError, TypeError):
+                  pass
+              print('BLOCKED HTTP', int(status), 'provider code', code, flush=True)
+              raise ValueError()
+
           def api(path, method='GET', body=None):
               data = None if body is None else json.dumps(body).encode()
-              req = request.Request('https://api.cloudflare.com/client/v4'+path, data=data,
-                  headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method=method)
+              req = request.Request('https://api.cloudflare.com/client/v4' + path, data=data,
+                  headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}, method=method)
               try:
-                  with client.open(req, timeout=20) as response:
-                      result = json.load(response)
+                  with client.open(req, timeout=15) as response:
+                      status = response.status
+                      payload = json.load(response)
               except error.HTTPError as exc:
-                  code = 0
-                  try: code = int(json.load(exc)['errors'][0]['code'])
-                  except Exception: pass
-                  print('BLOCKED HTTP',int(exc.code),'provider code',code)
-                  raise
-              require(result['success'] is True)
-              return result['result']
+                  try:
+                      payload = json.load(exc)
+                  except Exception:
+                      payload = {}
+                  provider_error(payload, exc.code)
+              if payload.get('success') is not True or payload.get('errors'):
+                  provider_error(payload, status)
+              if method == 'DELETE':
+                  return
+              result = payload['result']
+              if path.startswith(base + '?'):
+                  info = payload['result_info']
+                  require(isinstance(result, list) and info['page'] == 1
+                          and info['count'] == info['total_count'] == len(result))
+              return result
+
           def inventory():
-              rows = api(base+'?per_page=50')
-              require(len(rows)==4 and {x['uuid'] for x in rows}==expected)
+              rows = api(base + '?per_page=50')
+              ids = {row['uuid']: row['name'] for row in rows}
+              require(len(ids) == len(rows) and len(set(ids.values())) == len(rows))
+              return ids
+
           def verify():
-              inventory()
+              original = inventory()
+              require(set(original) == expected)
               print('PASS authenticated account and four original IDs')
-              name = 'md-d1-probe-'+os.environ['GITHUB_RUN_ID']+'-'+secrets.token_hex(6)
-              print('Disposable resource',name,flush=True)
-              item = api(base,'POST',{'name':name})
-              uid = str(uuid.UUID(item['uuid']))
-              require(uid not in expected and item['name']==name and uid==item['uuid'])
-              resource = base+'/'+uid
+              name = 'md-d1-probe-' + run + '-' + secrets.token_hex(12)
+              require(name not in original.values())
+              print('Disposable resource', name, flush=True)
+              uid = None
+          disputed = False
+
               def identity():
-                  check = api(resource)
-                  require(check['uuid']==uid and check['name']==name and uid not in expected)
-              def sql(statement,params):
-                  result = api(resource+'/query','POST',{'sql':statement,'params':params})
-                  require(len(result)==1 and result[0]['success'] is True)
-                  return result[0]
+              nonlocal disputed
+                  require(uid is not None and uid not in expected)
+                  check = api(base + '/' + uid)
+                  if not isinstance(check, dict) or check.get('uuid') != uid or check.get('name') != name:
+                  disputed = True
+                  raise ValueError()
+
+              def sql(statement, params):
+                  results = api(base + '/' + uid + '/query', 'POST', {'sql': statement, 'params': params})
+                  require(len(results) == 1 and results[0]['success'] is True)
+                  return results[0]
+
+              # Enter cleanup BEFORE create. An ambiguous POST is never retried.
               try:
+                  item = api(base, 'POST', {'name': name})
+                  candidate = str(uuid.UUID(item['uuid']))
+                  require(item['uuid'] == candidate and candidate not in expected and item['name'] == name)
+                  uid = candidate
                   identity()
-                  sql('CREATE TABLE probe (id INTEGER PRIMARY KEY, marker TEXT NOT NULL) STRICT',[])
+                  require(inventory() == {**original, uid: name})
+                  print('PASS create and identity')
+                  sql('CREATE TABLE probe (id INTEGER PRIMARY KEY, marker TEXT NOT NULL) STRICT', [])
                   marker = secrets.token_hex(16)
-                  require(sql('INSERT INTO probe VALUES (1,?)',[marker])['meta']['changes']==1)
-                  require(sql('SELECT marker FROM probe WHERE id=1',[])['results']==[{'marker':marker}])
-                  print('PASS synthetic write and readback')
+                  require(sql('INSERT INTO probe VALUES (1,?)', [marker])['meta']['changes'] == 1)
+                  print('PASS synthetic write')
+                  require(sql('SELECT marker FROM probe WHERE id=1', [])['results'] == [{'marker': marker}])
+                  print('PASS synthetic readback')
               finally:
-                  identity()
-                  api(resource,'DELETE')
-                  inventory()
-                  print('PASS cleanup and original inventory')
-          try: verify()
-          except Exception: sys.exit('BLOCKED check the disposable name before any new run')
+                  try:
+                      if uid is not None and not disputed:
+                          # Only the create receipt can supply the ID. Confirm ownership again.
+                          require(inventory() == {**original, uid: name})
+                          identity()
+                          api(base + '/' + uid, 'DELETE')
+                          print('PASS deletion acknowledged')
+                  finally:
+                      # Detection only. Never infer ownership or retry a mutation from a list.
+                      try:
+                          final = inventory()
+                      except Exception:
+                          print('BLOCKED final inventory unavailable, manual inspection required')
+                          raise
+                      if name in final.values() or uid in final:
+                          print('BLOCKED possible leftover, separate cleanup approval required')
+                      require(final == original)
+                      print('PASS original inventory restored')
+                      if uid is None:
+                          print('BLOCKED no trusted create receipt, check for delayed creation')
+              print('PASS verified write, readback and cleanup')
+
+          try:
+              verify()
+          except (Exception, KeyboardInterrupt):
+              sys.exit('BLOCKED inspect inventory and run evidence before any further action')
           PY
