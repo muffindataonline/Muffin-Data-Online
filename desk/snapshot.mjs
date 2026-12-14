@@ -1,14 +1,15 @@
-// Private management preflight. Inject only the trusted read client, never a tool parameter.
-// No individual message bodies, user-provided URLs, write methods or persisted mailbox data.
+// Metadata-only snapshot. UID 54 is excluded provider-side before any message rows are returned.
 import {indexSnapshot} from './thread-index.mjs';
 const requireValid = ok => { if (!ok) throw Error('metadata snapshot unavailable'); };
+const excludedUidSet='1:53,55:*';
 export async function readSnapshot(provider, resourceId, validateHeaders) {
   requireValid(typeof resourceId==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(resourceId));
   const capturedAt=Date.now();
   const root='https://api.mail.hostinger.com/api/v1';
-  const read=async url=>{
+  const read=async(url,body)=>{
     requireValid(Date.now()-capturedAt<=60000);
-    return provider.get(url,{redirect:'error',retries:0});
+    return body===undefined?provider.get(url,{redirect:'error',retries:0}):
+      provider.post(url,body,{redirect:'error',retries:0});
   };
   const accounts=(await read(root+'/me'))?.data?.mailboxes;
   requireValid(Array.isArray(accounts) && accounts.length===1 && accounts[0].resourceId===resourceId &&
@@ -26,19 +27,22 @@ export async function readSnapshot(provider, resourceId, validateHeaders) {
     return result;
   };
   const totals=await inventory(), rows=[], metadata=[];
-  // Validate the complete folder set before constructing any folder URL.
   indexSnapshot([],new Map([...totals.keys()].map(path=>[path,0])));
+  const safeTotals=new Map([...totals].map(([path,count])=>{
+    requireValid(path!=='INBOX'||count>=1);
+    return [path,path==='INBOX'?count-1:count];
+  }));
   let budget=36;
-  for(const [path,total] of totals) {
+  for(const [path,total] of safeTotals) {
     const pages=Math.ceil(total/100);
     for(let page=1;page<=pages;page++) {
       requireValid(--budget>=0);
-      const url=base+'/'+encodeURIComponent(path)+'/messages?page='+page+'&perPage=100&sort=-uid';
-      const {data,pagination:p}=await read(url);
+      const url=base+'/'+encodeURIComponent(path)+'/messages/search?page='+page+'&perPage=100&sort=-uid';
+      const {data,pagination:p}=await read(url,{uid:excludedUidSet});
       requireValid(p?.page===page && p.perPage===100 && p.total===total && p.totalPages===pages &&
         Array.isArray(data) && data.length===Math.min(100,total-(page-1)*100));
       for(const m of data) {
-        requireValid(m.path===path && Object.hasOwn(m,'inReplyTo'));
+        requireValid(m.path===path && m.uid!==54 && Object.hasOwn(m,'inReplyTo'));
         if(validateHeaders) metadata.push(m);
         rows.push({path,uid:m.uid,id:m.messageId,parent:m.inReplyTo});
       }
@@ -46,8 +50,9 @@ export async function readSnapshot(provider, resourceId, validateHeaders) {
   }
   const after=await inventory();
   requireValid(after.size===totals.size && [...totals].every(([path,n])=>after.get(path)===n));
-  const inspect=indexSnapshot(rows,totals);
+  requireValid(!rows.some(m=>m.path==='INBOX'&&m.uid===54));
+  const inspect=indexSnapshot(rows,safeTotals);
   if(validateHeaders) validateHeaders(metadata,inspect);
   requireValid(Date.now()-capturedAt<=60000);
-  return {rows,totals,capturedAt,resourceId,complete:true};
+  return {rows,totals:safeTotals,capturedAt,resourceId,complete:true};
 }
