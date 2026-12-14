@@ -18,8 +18,10 @@ function key(a){
 // Retry only idempotent mailbox reads. Honor rate limits and never replay a write.
 export function monitoredReads(transport,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
   return async(url,options)=>{
-    const safeSearch=options.method==='POST'&&/\\/messages\\/search\\?page=\\d+&perPage=100&sort=-uid$/.test(new URL(url).pathname+new URL(url).search)&&
-      JSON.parse(options.body||'{}').uid==='1:53,55:*';
+    const parsedUrl=new URL(url);
+    const safeSearch=options.method==='POST'&&parsedUrl.pathname.endsWith('/messages/search')&&
+      parsedUrl.searchParams.get('page')!==null&&parsedUrl.searchParams.get('perPage')==='100'&&
+      parsedUrl.searchParams.get('sort')==='-uid'&&JSON.parse(options.body||'{}').uid==='1:53,55:*';
     valid((options.method==='GET'||safeSearch)&&options.redirect==='error');
     for(let attempt=0;attempt<3;attempt++){
       let res,delay=100*(2**attempt);
