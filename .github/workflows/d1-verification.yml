@@ -1,0 +1,91 @@
+name: Isolated D1 credential verification
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: isolated-d1-write-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'muffindataonline/Muffin-Data-Online' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: d1-verification
+    timeout-minutes: 6
+    steps:
+      - name: Verify only an ephemeral D1 with synthetic data
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.MUFFIN_D1_MANAGEMENT_TOKEN }}
+          APPROVED_SHA: ${{ vars.D1_PROBE_APPROVED_SHA }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, secrets, sys, uuid
+          from urllib import request, error
+          account = 'ae15894c15258b20de48c9e9c524f21d'
+          base = '/accounts/' + account + '/d1/database'
+          expected = {
+              'c4f0c33e-e842-4a70-a354-9a54c9434484',
+              'b334e938-bc94-4228-9bbf-c1cd6ed1a5b4',
+              'ebf9714c-3ebc-4807-96fb-35c7fbf13ce7',
+              '2807f35d-243a-4e3d-b32f-c879310dbd8b'
+          }
+          token = os.environ.pop('TOKEN', '')
+          if not token or os.environ.get('APPROVED_SHA') != os.environ['GITHUB_SHA']:
+              sys.exit('BLOCKED missing credential or unapproved revision')
+          class NoRedirect(request.HTTPRedirectHandler):
+              def redirect_request(self,*args): return None
+          client = request.build_opener(request.ProxyHandler({}),NoRedirect())
+          def require(cond):
+              if not cond: raise ValueError()
+          def api(path, method='GET', body=None):
+              data = None if body is None else json.dumps(body).encode()
+              req = request.Request('https://api.cloudflare.com/client/v4'+path, data=data,
+                  headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method=method)
+              try:
+                  with client.open(req, timeout=20) as response:
+                      result = json.load(response)
+              except error.HTTPError as exc:
+                  code = 0
+                  try: code = int(json.load(exc)['errors'][0]['code'])
+                  except Exception: pass
+                  print('BLOCKED HTTP',int(exc.code),'provider code',code)
+                  raise
+              require(result['success'] is True)
+              return result['result']
+          def inventory():
+              rows = api(base+'?per_page=50')
+              require(len(rows)==4 and {x['uuid'] for x in rows}==expected)
+          def verify():
+              inventory()
+              print('PASS authenticated account and four original IDs')
+              name = 'md-d1-probe-'+os.environ['GITHUB_RUN_ID']+'-'+secrets.token_hex(6)
+              print('Disposable resource',name,flush=True)
+              item = api(base,'POST',{'name':name})
+              uid = str(uuid.UUID(item['uuid']))
+              require(uid not in expected and item['name']==name and uid==item['uuid'])
+              resource = base+'/'+uid
+              def identity():
+                  check = api(resource)
+                  require(check['uuid']==uid and check['name']==name and uid not in expected)
+              def sql(statement,params):
+                  result = api(resource+'/query','POST',{'sql':statement,'params':params})
+                  require(len(result)==1 and result[0]['success'] is True)
+                  return result[0]
+              try:
+                  identity()
+                  sql('CREATE TABLE probe (id INTEGER PRIMARY KEY, marker TEXT NOT NULL) STRICT',[])
+                  marker = secrets.token_hex(16)
+                  require(sql('INSERT INTO probe VALUES (1,?)',[marker])['meta']['changes']==1)
+                  require(sql('SELECT marker FROM probe WHERE id=1',[])['results']==[{'marker':marker}])
+                  print('PASS synthetic write and readback')
+              finally:
+                  identity()
+                  api(resource,'DELETE')
+                  inventory()
+                  print('PASS cleanup and original inventory')
+          try: verify()
+          except Exception: sys.exit('BLOCKED check the disposable name before any new run')
+          PY
