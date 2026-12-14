@@ -26,33 +26,37 @@ export async function readSnapshot(provider, resourceId, validateHeaders) {
     }
     return result;
   };
-  const totals=await inventory(), rows=[], metadata=[];
+  const totals=await inventory(), rows=[], metadata=[], safeTotals=new Map();
   indexSnapshot([],new Map([...totals.keys()].map(path=>[path,0])));
-  const safeTotals=new Map([...totals].map(([path,count])=>{
-    requireValid(path!=='INBOX'||count>=1);
-    return [path,path==='INBOX'?count-1:count];
-  }));
   let budget=36;
-  for(const [path,total] of safeTotals) {
-    const pages=Math.ceil(total/100);
-    for(let page=1;page<=pages;page++) {
+  for(const [path,folderCount] of totals) {
+    const search=async page=>{
       requireValid(--budget>=0);
       const url=base+'/'+encodeURIComponent(path)+'/messages/search?page='+page+'&perPage=100&sort=-uid';
-      const {data,pagination:p}=await read(url,{uid:excludedUidSet});
-      requireValid(p?.page===page && p.perPage===100 && p.total===total && p.totalPages===pages &&
-        Array.isArray(data) && data.length===Math.min(100,total-(page-1)*100));
+      return read(url,{uid:excludedUidSet});
+    };
+    const first=await search(1), total=first?.pagination?.total;
+    requireValid(Number.isSafeInteger(total)&&total>=0&&total<=folderCount);
+    const pages=Math.ceil(total/100);
+    const accept=(result,page)=>{
+      const {data,pagination:p}=result||{};
+      requireValid(p?.page===page&&p.perPage===100&&p.total===total&&p.totalPages===pages&&
+        Array.isArray(data)&&data.length===Math.min(100,total-(page-1)*100));
       for(const m of data) {
-        requireValid(m.path===path && m.uid!==54 && Object.hasOwn(m,'inReplyTo'));
-        if(validateHeaders) metadata.push(m);
+        requireValid(m.path===path&&m.uid!==54&&Object.hasOwn(m,'inReplyTo'));
+        if(validateHeaders)metadata.push(m);
         rows.push({path,uid:m.uid,id:m.messageId,parent:m.inReplyTo});
       }
-    }
+    };
+    safeTotals.set(path,total);
+    accept(first,1);
+    for(let page=2;page<=pages;page++)accept(await search(page),page);
   }
   const after=await inventory();
-  requireValid(after.size===totals.size && [...totals].every(([path,n])=>after.get(path)===n));
+  requireValid(after.size===totals.size&&[...totals].every(([path,n])=>after.get(path)===n));
   requireValid(!rows.some(m=>m.path==='INBOX'&&m.uid===54));
   const inspect=indexSnapshot(rows,safeTotals);
-  if(validateHeaders) validateHeaders(metadata,inspect);
+  if(validateHeaders)validateHeaders(metadata,inspect);
   requireValid(Date.now()-capturedAt<=60000);
   return {rows,totals:safeTotals,capturedAt,resourceId,complete:true};
 }
