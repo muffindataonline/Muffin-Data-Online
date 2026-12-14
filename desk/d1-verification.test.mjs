@@ -23,7 +23,8 @@ test('D1 probe only runs manually on protected main without repository code', ()
 // Run the actual inline program against an in-memory API. No inherited credentials
 // or GitHub environment. Deny real sockets even if the HTTP implementation changes.
 const fixture = String.raw`
-import atexit, io, json, os, re, sys
+import atexit, io, json, os, re, sys, time
+time.sleep = lambda seconds: None
 from urllib import request, error
 
 def offline(event, args):
@@ -62,6 +63,13 @@ class Client:
             if case == 'final-list' and 'delete' in calls:
                 raise TimeoutError()
             page = [dict(uuid=k, name=v) for k, v in rows.items()]
+            if case == 'stale-create' and calls.count('list') == 2:
+                page = [row for row in page if row['uuid'] != new_id]
+            if (case == 'count-once' and calls.count('list') == 2) or (
+                    case == 'count-stuck' and 'create' in calls):
+                return response(page, result_info=dict(page=1, count=len(page), total_count=len(page)-1))
+            if case == 'timeout-once' and 'delete' in calls and calls[-2] == 'delete':
+                raise TimeoutError('fake-secret-sentinel')
             return response(page, result_info=dict(page=1, count=len(page), total_count=len(page) + (case == 'partial')))
         if method == 'POST' and url == base_url:
             calls.append('create')
@@ -128,8 +136,12 @@ for (const [scenario, sequence, remains = false] of [
   ['changed', written + ' list identity list', true],
   ['failed-delete', written + cleanup, true],
   ['lost-delete', written + cleanup],
-  ['leftover', written + cleanup, true],
-  ['final-list', written + cleanup]
+  ['leftover', written + cleanup + ' list list', true],
+  ['final-list', written + cleanup + ' list list'],
+  ['stale-create', receipt + ' list CREATE INSERT SELECT' + cleanup],
+  ['count-once', receipt + ' list CREATE INSERT SELECT' + cleanup],
+  ['timeout-once', written + cleanup + ' list'],
+  ['count-stuck', 'list create identity' + ' list'.repeat(9), true]
 ]) {
   test('D1 isolated probe / ' + scenario, () => {
     const run = spawnSync('python3', ['-I', '-'], {
@@ -143,12 +155,19 @@ for (const [scenario, sequence, remains = false] of [
     assert.ifError(run.error)
     const log = run.stdout + run.stderr
     assert.doesNotMatch(log, /fake-secret-sentinel|Traceback/)
-    assert.equal(run.status, scenario === 'success' ? 0 : 1, log)
-    assert.equal(log.includes('PASS verified write'), scenario === 'success')
+    const ok = ['success', 'count-once', 'stale-create', 'timeout-once'].includes(scenario)
+    assert.equal(run.status, ok ? 0 : 1, log)
+    assert.equal(log.includes('PASS verified write'), ok)
     const trace = run.stdout.split('TRACE ')[1]
     assert.ok(trace, log)
     assert.deepEqual(JSON.parse(trace), [sequence ? sequence.split(' ') : [], [], remains])
-    if (remains) assert.match(log, /possible leftover/)
+    if (scenario === 'count-stuck') {
+      for (const stage of ['post-create inventory', 'cleanup inventory', 'final inventory']) {
+        assert.ok(log.includes('CHECK ' + stage + ' 3'))
+      }
+      assert.match(log, /count mismatch/)
+      assert.match(log, /final inventory unavailable/)
+    } else if (remains) assert.match(log, /possible leftover/)
     if (scenario === 'denied') assert.match(log, /HTTP 403 provider code 7500/)
     if (scenario === 'final-list') assert.match(log, /final inventory unavailable/)
   })
