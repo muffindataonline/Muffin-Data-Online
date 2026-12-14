@@ -12,3 +12,13 @@ CREATE TABLE monitor_run(
   slot INTEGER PRIMARY KEY, ist TEXT NOT NULL, inspected INTEGER NOT NULL,
   held INTEGER NOT NULL, processed INTEGER NOT NULL
 ) STRICT;
+
+-- Isolated monitor only. Never apply to the CRM database.
+CREATE TABLE IF NOT EXISTS monitor_attempt(
+  token TEXT PRIMARY KEY, slot INTEGER NOT NULL CHECK(slot%900000=0),
+  started INTEGER NOT NULL DEFAULT(unixepoch()), finished INTEGER,
+  state TEXT NOT NULL CHECK(state IN ('running','failed','expired','complete')),
+  CHECK((state='running')=(finished IS NULL))
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS monitor_single_running ON monitor_attempt(state) WHERE state='running';
+CREATE INDEX IF NOT EXISTS monitor_attempt_slot ON monitor_attempt(slot);
