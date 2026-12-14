@@ -80,3 +80,23 @@ test('calendar rejects personal organizer before network access and converts tim
   assert.match(meetingTime('2026-07-14T14:30:00+05:30','America/New_York').local,/05:00/);
   assert.throws(()=>meetingTime('2026-12-14T14:30:00','Asia/Kolkata'));
 });
+test('a relocated closed message or duplicated protected identity holds the entire snapshot',async()=>{
+  for(const move of [true,false]){
+    const {env,rows,transport,bodies}=fixture();
+    if(move)rows[0].uid=100;
+    else rows[2].messageId=rows[0].messageId;
+    await assert.rejects(poll(env,slot,transport));assert.equal(bodies(),0);
+  }
+});
+test('monitor records evidence gaps, never forwards mail or turns a CRM match into authorization',async()=>{
+  const {env,db,transport}=fixture();
+  let assessed=0;
+  env.PRIVATE_MONITOR_KEY='a'.repeat(64);
+  env.GOVERNANCE_DISPATCH={assessInbound:async(k,q)=>{
+    assessed++;assert.equal(q.uid,56);return 'evidence_required';
+  }};
+  await poll(env,slot,transport);
+  assert.equal(assessed,1);
+  const record=db.prepare('SELECT disposition,preview FROM monitor_item').get();
+  assert.equal(record.disposition,'draft_review');assert.equal(record.preview,proposal('buyer'));
+});

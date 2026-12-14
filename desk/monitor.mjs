@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {mailClient} from './provider.mjs';
 import {readSnapshot} from './snapshot.mjs';
 import {classify,proposal} from './triage.mjs';
-import {checkInboxCrmLink} from '../worker/hostinger-intake.js';
+
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const valid=condition=>{if(!condition)throw Error('monitor unavailable')};
@@ -14,18 +14,43 @@ function key(a){
   const [local,domain]=email.split('@'), name=local.split('+')[0];
   return /^(?:googlemail|gmail)\.com$/.test(domain)?name.replaceAll('.','')+'@gmail.com':name+'@'+domain;
 }
-async function crm(env,digest,msg){
-  if(!env.DB||!env.HUBSPOT_INBOX_READ_TOKEN)return 'unavailable';
-  const match=await env.DB.prepare('SELECT sender_email FROM hostinger_inbox_messages WHERE message_digest=? AND inbox_uid=?')
-    .bind(digest,msg.uid).first();
-  if(!match||match.sender_email!==msg.from.address.toLowerCase())return 'unmatched';
-  return checkInboxCrmLink(env.DB,env,digest);
+// Retry only idempotent mailbox reads. Honor rate limits and never replay a write.
+export function monitoredReads(transport,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+  return async(url,options)=>{
+    valid(options.method==='GET' && options.redirect==='error');
+    for(let attempt=0;attempt<3;attempt++){
+      let res,delay=100*(2**attempt);
+      try{res=await transport(url,{...options,signal:AbortSignal.timeout(5000)})}
+      catch(err){
+        if(attempt===2||!['TypeError','TimeoutError','AbortError'].includes(err?.name))throw Error('read failed');
+      }
+      if(res){
+        if(attempt===2||![408,429,500,502,503,504].includes(res.status))return res;
+        const after=res.headers.get('retry-after');
+        if(after!==null){
+          if(!/^[0-2]$/.test(after))return res;
+          delay=Math.max(delay,Number(after)*1000);
+        }else if(res.status===429)return res;
+        await res.body?.cancel();
+      }
+      await pause(delay);
+    }
+  };
+}
+export async function assess(env,digest,msg,category){
+  if(!env.GOVERNANCE_DISPATCH?.assessInbound||!env.PRIVATE_MONITOR_KEY)return 'unavailable';
+  try{
+    const result=await env.GOVERNANCE_DISPATCH.assessInbound(env.PRIVATE_MONITOR_KEY,{
+      uid:msg.uid,digest,senderHash:hash(msg.from.address.toLowerCase()),category,previewHash:hash(proposal(category))
+    });
+    return ['evidence_required','suppressed','conflict','checkpoint_required','unmatched','disabled','unauthorized'].includes(result)?result:'unavailable';
+  }catch{return 'unavailable'}
 }
 export async function poll(env,slot,transport=fetch){
   const db=env.MONITOR_DB;
   valid(db && env.MONITOR_ENABLED==='true' && Number.isSafeInteger(slot) && slot%900000===0 &&
     /^[a-f0-9]{64}$/.test(env.CLOSED_ID_HASH||''));
-  const client=mailClient(env.MAILBOX_ID,env.MAIL_TOKEN,transport);
+  const client=mailClient(env.MAILBOX_ID,env.MAIL_TOKEN,monitoredReads(transport));
   let headers,index;
   await readSnapshot(client,env.MAILBOX_ID,(items,inspect)=>{headers=items;index=inspect});
   const closed=headers.find(m=>m.path==='INBOX'&&m.uid===54);
@@ -45,9 +70,9 @@ export async function poll(env,slot,transport=fetch){
         [h.from,...(h.to||[]),...(h.cc||[]),...(h.bcc||[]),...[h.replyTo].flat()].some(a=>key(a)===key(closed.from));
     })||!/^<[^<>\s@]+@[^<>\s@]+>$/.test(msg.messageId)){held++;continue}
     if(processed>=4)break;
-    inspected++;
     const digest=hash(msg.messageId),lease=crypto.randomUUID();
     if(known.has(digest))continue;
+    inspected++;
     const row=await db.prepare("INSERT INTO monitor_item VALUES(?,'INBOX',?,?,?,'unknown',?,'pending','checking',unixepoch(),unixepoch()+300,?,NULL) "+
       "ON CONFLICT(digest) DO UPDATE SET lease=excluded.lease,lease_until=excluded.lease_until,sent_count=excluded.sent_count "+
       "WHERE monitor_item.disposition='checking' AND monitor_item.lease_until<=unixepoch() AND monitor_item.uid=excluded.uid AND monitor_item.thread_digest=excluded.thread_digest RETURNING digest")
@@ -57,14 +82,14 @@ export async function poll(env,slot,transport=fetch){
     const body=(await client.get(path+'/text')).data,again=(await client.get(path)).data;
     valid(again.uid===msg.uid&&again.path==='INBOX'&&again.messageId===msg.messageId&&
       again.from?.address===msg.from.address&&again.subject===msg.subject);
-    const category=body.truncated||typeof body.text!=='string'||!body.text.trim()?'founder':
+    const category=body.html||body.truncated||typeof body.text!=='string'||!body.text.trim()?'founder':
       classify(msg.subject+'\n'+body.text,thread.nodes.length>1);
     let link='unchecked',state='manual';
     if(['suppression','bounce'].includes(category))state='suppression_review';
     else if(!thread.sent && thread.nodes.length===1 && proposal(category) && msg.to?.length===1 &&
       msg.to[0].address?.toLowerCase()===mailbox && !msg.cc?.length && !msg.bcc?.length && !msg.replyTo?.length && !msg.replyTo?.address){
-      try{link=await crm(env,digest,msg)}catch{link='unavailable'}
-      state=link==='link_verified'?'draft_review':'blocked';
+      link=await assess(env,digest,msg,category);
+      state=link==='evidence_required'?'draft_review':link==='suppressed'?'suppression_review':'blocked';
     }
     valid(await db.prepare("UPDATE monitor_item SET category=?,crm=?,disposition=?,preview=?,lease_until=0 WHERE digest=? AND lease=? AND disposition='checking' RETURNING digest")
       .bind(category,link,state,state==='draft_review'?proposal(category):null,digest,lease).first());

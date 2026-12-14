@@ -28,6 +28,7 @@ tar -xzf "$TAR"
 [ "$(sha256sum .release/worker/index.js | cut -d' ' -f1)" = "$(jq -r .worker_sha256 "$MANIFEST")" ] || { echo "::error::Worker bundle checksum mismatch"; exit 1; }
 [ -f .release/monitor/monitor.sql ] && [ "$(sha256sum .release/monitor/monitor.js | cut -d' ' -f1)" = "$(jq -r .monitor_sha256 "$MANIFEST")" ] || { echo "::error::Monitor checksum mismatch"; exit 1; }
 [ -f .release/desk/ledger.sql ] && [ "$(sha256sum .release/desk/service.js | cut -d' ' -f1)" = "$(jq -r .desk_sha256 "$MANIFEST")" ] || { echo "::error::Management checksum mismatch"; exit 1; }
+[ "$(sha256sum .release/transport/outreach-transport.js | cut -d' ' -f1)" = "$(jq -r .transport_sha256 "$MANIFEST")" ] || { echo "::error::Transport checksum mismatch"; exit 1; }
 SCHEDULER=.release/scheduler/outreach-scheduler.js
 [ -f "$SCHEDULER" ] && [ "$(sha256sum "$SCHEDULER" | cut -d' ' -f1)" = "$(jq -r .scheduler_sha256 "$MANIFEST")" ] || { echo "::error::Scheduler bundle checksum mismatch"; exit 1; }
 

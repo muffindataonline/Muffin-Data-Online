@@ -10,6 +10,30 @@ export function meetingTime(instant,timeZone){
   requireOk(typeof timeZone==='string'&&timeZone.length>0);
   return {utc:new Date(instant).toISOString(),ist:display('Asia/Kolkata'),local:display(timeZone)};
 }
+async function businessCalendar(token,organizer,transport){
+    requireOk(typeof token==='string'&&token.length>0&&!/\s/.test(token)&&sha(organizer)===allowed);
+    const api=async(path,body)=>{
+      const res=await transport('https://www.googleapis.com/calendar/v3/'+path,{method:body?'POST':'GET',
+        headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+        body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(5000),redirect:'error'});
+      requireOk(res.ok);
+      return (await readBoundedJson(res.body)).parse();
+    };
+    const cal=await api('users/me/calendarList/primary');
+    requireOk(cal.primary===true&&cal.id===organizer&&cal.accessRole==='owner'&&
+      cal.conferenceProperties?.allowedConferenceSolutionTypes?.includes('hangoutsMeet'));
+    return api;
+}
+export async function availability(env,{start,end,zone},transport=fetch){
+  const organizer=env.BUSINESS_CALENDAR;
+  requireOk(env.CALENDAR_READ_ENABLED==='true'&&organizer&&sha(organizer)===allowed);
+  const begin=meetingTime(start,zone),finish=meetingTime(end,zone);
+  requireOk(Date.parse(start)>Date.now()&&Date.parse(end)>Date.parse(start)&&Date.parse(end)-Date.parse(start)<=3600000);
+  const api=await businessCalendar(env.CALENDAR_READ_TOKEN,organizer,transport);
+  const free=(await api('freeBusy',{timeMin:begin.utc,timeMax:finish.utc,items:[{id:organizer}]})).calendars?.[organizer];
+  requireOk(Array.isArray(free?.busy)&&free.errors===undefined);
+  return {available:free.busy.length===0,start:begin,end:finish};
+}
 export async function approvedMeeting(env,proposal,transport=fetch){
   let claimed=false;
   try{
@@ -23,16 +47,7 @@ export async function approvedMeeting(env,proposal,transport=fetch){
       attendees:[{email:guest}],guestsCanInviteOthers:false,guestsCanModify:false,guestsCanSeeOtherGuests:false,
       conferenceData:{createRequest:{requestId:id,conferenceSolutionKey:{type:'hangoutsMeet'}}}};
     const fingerprint=sha(JSON.stringify([organizer,event]));
-    const api=async(path,body)=>{
-      const res=await transport('https://www.googleapis.com/calendar/v3/'+path,{method:body?'POST':'GET',
-        headers:{authorization:'Bearer '+env.CALENDAR_TOKEN,'content-type':'application/json'},
-        body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(5000),redirect:'error'});
-      requireOk(res.ok);
-      return (await readBoundedJson(res.body)).parse();
-    };
-    const cal=await api('users/me/calendarList/primary');
-    requireOk(cal.primary===true&&cal.id===organizer&&cal.accessRole==='owner'&&
-      cal.conferenceProperties?.allowedConferenceSolutionTypes?.includes('hangoutsMeet'));
+    const api=await businessCalendar(env.CALENDAR_TOKEN,organizer,transport);
     const base='calendars/'+encodeURIComponent(organizer)+'/events';
     const free=(await api('freeBusy',{timeMin:begin.utc,timeMax:finish.utc,items:[{id:organizer}]})).calendars?.[organizer];
     requireOk(Array.isArray(free?.busy)&&!free.errors?.length&&!free.busy.length);
@@ -46,7 +61,9 @@ export async function approvedMeeting(env,proposal,transport=fetch){
       saved.attendees?.length===1&&saved.attendees[0].email===guest&&Date.parse(saved.start.dateTime)===Date.parse(start)&&
       Date.parse(saved.end.dateTime)===Date.parse(end)&&saved.conferenceData?.createRequest?.status?.statusCode==='success'&&
       /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(saved.hangoutLink));
-    requireOk(await env.MEETING_CRM.recordVerified({id,caseHash,fingerprint})===true);
+    const response=saved.attendees[0].responseStatus??'needsAction';
+    requireOk(['accepted','declined','tentative','needsAction'].includes(response));
+    requireOk(await env.MEETING_CRM.recordVerified({id,caseHash,fingerprint,response})===true);
     return 'event_verified';
   }catch{return claimed?'reconcile_no_retry':'blocked'}
 }

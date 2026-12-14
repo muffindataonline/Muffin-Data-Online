@@ -1,3 +1,4 @@
+import {availability} from './calendar.mjs';
 import {authorize} from '../worker/mailbox-gateway.js';
 import {readBoundedJson} from '../worker/mail-http.js';
 import {readSnapshot} from './snapshot.mjs';
@@ -13,6 +14,9 @@ const str={type:'string'}, uid={type:'integer',minimum:1,maximum:4294967295};
 const location={folder:str,uid,messageId:str};
 const schema=(properties,required=Object.keys(properties))=>({type:'object',properties,required,additionalProperties:false});
 const tools=[
+  ['desk_calendar_slot','Check a proposed slot on the authorized business calendar. No invite.',schema({start:str,end:str,zone:str})],
+  ['desk_monitor_status','Read aggregate monitoring and hold counts. No message data.',schema({})],
+  ['desk_governance_status','Read aggregate CRM and delivery evidence counts. No recipient details.',schema({})],
   ['desk_folders','List approved folders and counts.',schema({})],
   ['desk_list','List eligible headers in one folder.',schema({folder:str,page:uid})],
   ['desk_search','Exact sender, recipient, subject or message ID match.',schema({field:{enum:['from','to','subject','messageId']},value:str})],
@@ -145,7 +149,12 @@ export function createDesk(transport=fetch,keys=fetch) {
       const email=claims.email.toLowerCase();
       const canManage=env.MANAGEMENT_ENABLED==='true'&&typeof env.INTERACTIVE_PROOF?.verify==='function'&&
         (email===env.DESK_OPERATOR||(email===env.DESK_BUSINESS&&env.BUSINESS_MANAGEMENT_ENABLED==='true'));
-      const visible=tools.filter(t=>canManage||t.annotations.readOnlyHint);
+      const visible=tools.filter(t=>{
+        if(t.name==='desk_calendar_slot')return env.CALENDAR_READ_ENABLED==='true'&&env.CALENDAR_READ_TOKEN&&env.BUSINESS_CALENDAR;
+        if(t.name==='desk_monitor_status')return !!env.MONITOR_DB;
+        if(t.name==='desk_governance_status')return env.PRIVATE_REPORT_KEY&&env.GOVERNANCE_DISPATCH?.deskReport;
+        return canManage||t.annotations.readOnlyHint;
+      });
       if(rpc.method==='tools/list')return ok({tools:visible});
       const name=rpc.params?.name, args=rpc.params?.arguments;
       const spec=visible.find(t=>t.name===name)?.inputSchema;
@@ -157,6 +166,27 @@ export function createDesk(transport=fetch,keys=fetch) {
         need(result.success);
       };
       await audit('started');
+      if(['desk_calendar_slot','desk_monitor_status','desk_governance_status'].includes(name)){
+        let data;
+        if(name==='desk_calendar_slot')data=await availability(env,args,transport);
+        else if(name==='desk_monitor_status'){
+          data=await env.MONITOR_DB.prepare(`SELECT (SELECT max(slot) FROM monitor_run) latestSlot,
+            count(*) observed, count(*) FILTER(WHERE disposition='suppression_review') suppressionHolds,
+            count(*) FILTER(WHERE disposition='draft_review') previews,
+            count(*) FILTER(WHERE disposition='blocked') blocked FROM monitor_item`).first();
+          need(data&&Object.values(data).every(n=>n===null||Number.isSafeInteger(n)&&n>=0));
+        }else{
+          const totals=await env.GOVERNANCE_DISPATCH.deskReport(env.PRIVATE_REPORT_KEY);
+          data={};
+          for(const field of ['mapped','reconciled','unresolved','activeHolds','duplicateReviews','checkpointSeconds']){
+            const n=totals?.[field];
+            need(Number.isSafeInteger(n)&&n>=0);
+            data[field]=n;
+          }
+        }
+        await audit('read');
+        return ok({content:[{type:'text',text:JSON.stringify(data)}],isError:false});
+      }
       const resourceId=env.MAILBOX_ID;
       const provider=mailClient(resourceId,env.MAIL_TOKEN,transport);
       let data;

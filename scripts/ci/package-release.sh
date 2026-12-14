@@ -38,10 +38,11 @@ echo "$SHA256  muffinjobs-release.tar.gz" > "$OUT/muffinjobs-release.tar.gz.sha2
 
 jq --arg sha256 "$SHA256" --arg bytes "$(stat -c%s "$OUT/muffinjobs-release.tar.gz")" \
    --arg worker_sha256 "$(sha256sum .release/worker/index.js | cut -d' ' -f1)" \
+   --arg transport_sha256 "$(sha256sum .release/transport/outreach-transport.js | cut -d' ' -f1)" \
    --arg monitor_sha256 "$(sha256sum .release/monitor/monitor.js | cut -d' ' -f1)" \
    --arg desk_sha256 "$(sha256sum .release/desk/service.js | cut -d' ' -f1)" \
    --arg scheduler_sha256 "$(sha256sum .release/scheduler/outreach-scheduler.js | cut -d' ' -f1)" \
-   '. + {sha256:$sha256, bytes:($bytes|tonumber), worker_sha256:$worker_sha256, desk_sha256:$desk_sha256, monitor_sha256:$monitor_sha256, scheduler_sha256:$scheduler_sha256}' dist/release.json > "$OUT/release-manifest.json"
+   '. + {sha256:$sha256, bytes:($bytes|tonumber), worker_sha256:$worker_sha256, desk_sha256:$desk_sha256, transport_sha256:$transport_sha256, monitor_sha256:$monitor_sha256, scheduler_sha256:$scheduler_sha256}' dist/release.json > "$OUT/release-manifest.json"
 
 echo "Release packaged"
 echo "  tree:    $TREE"

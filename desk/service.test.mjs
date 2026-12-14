@@ -71,3 +71,24 @@ test('business requires explicit enable and separate proof, reader audience alwa
   assert.equal((await call(list,{email:business,aud:['reader']},enabled)).status,403);
   assert.equal((await call(invoke('desk_manage',{reference:'f'.repeat(64),operation:{action:'requestReview'}}),{email:business},enabled)).status,403);
 });
+test('aggregate tools require bindings, drop unrecognized fields and never accept recipient parameters',async()=>{
+  const totals={mapped:8,reconciled:3,unresolved:0,activeHolds:1,duplicateReviews:0,checkpointSeconds:1234};
+  const config={PRIVATE_REPORT_KEY:'c'.repeat(64),GOVERNANCE_DISPATCH:{
+    deskReport:async()=>({...totals,unexpected:'private'})},MAIL_TOKEN:null};
+  const report=invoke('desk_governance_status',{});
+  assert.equal((await call(report)).status,403);
+  assert.equal((await call(invoke('desk_governance_status',{recipient:'wrong'}),{},config)).status,403);
+  assert.equal((await call(report,{aud:['reader']},config)).status,403);
+  const result=await (await call(report,{},config)).json();
+  assert.deepEqual(JSON.parse(result.result.content[0].text),totals);
+  const missing=await (await call(report,{}, {...config,GOVERNANCE_DISPATCH:{deskReport:async()=>null}})).json();
+  assert.ok(missing.error);
+});
+test('read-only monitoring totals remain isolated from mailbox credentials',async()=>{
+  const counts={latestSlot:900000,observed:3,suppressionHolds:0,previews:1,blocked:2};
+  const config={MAIL_TOKEN:null,MONITOR_DB:{prepare:sql=>{
+    assert.match(sql,/^SELECT/);return {first:async()=>counts};
+  }}};
+  const result=await (await call(invoke('desk_monitor_status',{}),{},config)).json();
+  assert.deepEqual(JSON.parse(result.result.content[0].text),counts);
+});

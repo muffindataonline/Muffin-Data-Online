@@ -22,8 +22,8 @@ export function classify(text,existing=false){
 }
 export function proposal(category){
   const topics={
-    supplier:'Thank you for your enquiry. We can discuss your organization, licensing authority, general categories, coverage, collection methods, documentation, privacy restrictions and permissions for AI training and onward licensing. Please do not email raw data or personal records.',
-    buyer:'Thank you for your enquiry. Which general data category or evaluation capability would you like to discuss?',
+    supplier:'Thank you for your enquiry. Could you share a non-confidential summary of the categories, provenance, ownership, licensing permissions and intended uses? Please do not email raw data or personal records.',
+    buyer:'Thank you for your enquiry. Could you describe the general business requirement without sharing confidential information?',
     broker:'Thank you for reaching out about a potential partnership. We could discuss the scope and your role.'
   };
   return Object.hasOwn(topics,category)?topics[category]+' Would you be open to a founder-led call? Please share your preferred date, time and timezone. Reply STOP to opt out.':null;
