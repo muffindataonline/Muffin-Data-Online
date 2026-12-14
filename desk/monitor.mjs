@@ -82,8 +82,7 @@ export async function poll(env,slot,transport=fetch){
     const body=(await client.get(path+'/text')).data,again=(await client.get(path)).data;
     valid(again.uid===msg.uid&&again.path==='INBOX'&&again.messageId===msg.messageId&&
       again.from?.address===msg.from.address&&again.subject===msg.subject);
-    const category=body.html||body.truncated||typeof body.text!=='string'||!body.text.trim()?'founder':
-      classify(msg.subject+'\n'+body.text,thread.nodes.length>1);
+    const category=classifyBody(msg.subject,body,thread.nodes.length>1);
     let link='unchecked',state='manual';
     if(['suppression','bounce'].includes(category))state='suppression_review';
     else if(!thread.sent && thread.nodes.length===1 && proposal(category) && msg.to?.length===1 &&
@@ -107,3 +106,10 @@ export default {
     try{await poll(env,event.scheduledTime)}catch{throw Error('Monitoring incomplete. Inspect held items.')}
   }
 };
+
+export function classifyBody(subject,body,existing){
+  const text=typeof body?.text==='string'?body.text:'';
+  const category=classify(subject+'\n'+text,existing);
+  if(category==='suppression'||category==='bounce')return category;
+  return body?.html||body?.truncated||!text.trim()?'founder':category;
+}
