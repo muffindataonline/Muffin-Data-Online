@@ -1,4 +1,5 @@
 import { validMessageId } from "./hostinger-mail.js";
+import identity from "../shared/business-identity.json" with { type: "json" };
 import { bearerMatches, readBoundedJson, sha256 } from "./mail-http.js";
 import { EMAIL_DESK_WORKFLOW } from "./outreach-governance.js";
 
@@ -96,7 +97,7 @@ export async function verifyHubSpotPortal(token) {
     const portalId = details && typeof details === "object" && !Array.isArray(details) ? details.portalId : null;
     if (!(typeof portalId === "number" && Number.isSafeInteger(portalId) && portalId > 0) &&
         !(typeof portalId === "string" && /^[1-9]\d*$/.test(portalId))) return "crm_unverified";
-    if (String(portalId) === "248210928") return "portal_verified";
+    if (String(portalId) === identity.hubspotPortal) return "portal_verified";
     console.warn("ACCOUNT_MISMATCH HubSpot");
     return "ACCOUNT_MISMATCH";
   } catch {
@@ -114,9 +115,10 @@ export async function checkInboxCrmLink(db, env, messageDigest) {
   const token = env.HUBSPOT_INBOX_READ_TOKEN;
   if (!/^\d{1,30}$/.test(row.hubspot_contact_id) || typeof token !== "string" || !token ||
       /[\s\x00-\x1f\x7f]/.test(token)) return "crm_unverified";
-  const response = await fetch("https://api.hubapi.com/crm/v3/objects/contacts/" + row.hubspot_contact_id + "?properties=email", {
-    redirect: "manual", signal: AbortSignal.timeout(4500), headers: { authorization: "Bearer " + token },
-  });
+  const options = { redirect: "manual", signal: AbortSignal.timeout(4500), headers: { authorization: "Bearer " + token } };
+  const portal = await verifyHubSpotPortal(token);
+  if (portal !== "portal_verified") return portal;
+  const response = await fetch("https://api.hubapi.com/crm/v3/objects/contacts/" + row.hubspot_contact_id + "?properties=email", options);
   if (response.status !== 200) {
     await response.body?.cancel();
     return "crm_unverified";

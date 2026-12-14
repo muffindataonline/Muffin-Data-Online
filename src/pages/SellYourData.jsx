@@ -56,6 +56,9 @@ export default function SellYourData() {
               <h3 className="font-sans text-base font-semibold tracking-normal">What we need to know first</h3>
               <p className="mt-2 text-sm leading-relaxed text-muted">You do not need to send raw files, customer records, employee records, passwords, system credentials or confidential documents for an initial assessment. A high-level description is enough to begin.</p>
               <p className="mt-2 text-sm leading-relaxed text-muted">Be ready to explain who owns the dataset, whether third-party contracts restrict its use, whether personal or sensitive information is included, how the data was collected and what permissions are available.</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                Use our <Link to="/insights/how-to-sell-your-company-data" className="link">guide to selling company data</Link> to prepare your submission. If you’re looking for a US buyer, see our <Link to="/data-buying-companies-usa" className="link">guide to data buying companies in the USA</Link> for ways to find and evaluate buyers.
+              </p>
               <p className="mt-3 text-sm"><Link to="/monetize-business-data" className="link">Monetizing historical data</Link> · <Link to="/data-buying-companies" className="link">How to vet a data buyer</Link></p>
             </div>
           </div>

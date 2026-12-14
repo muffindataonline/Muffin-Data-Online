@@ -1,3 +1,12 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
+
+// Only reachable through a service binding to this named entrypoint.
+export class SchedulerReadiness extends WorkerEntrypoint {
+  async check() {
+    return this.env.GOVERNANCE_DISPATCH.checkReadiness(this.env.PRIVATE_DISPATCH_KEY);
+  }
+}
+
 export default {
   fetch() {
     return new Response(null, { status: 404 });

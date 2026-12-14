@@ -7,6 +7,7 @@
 # DRY_RUN=1 checks everything and stops before changing anything.
 # Usage: CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… TREE=… SHA256=… COMMIT=… RUN_ID=… scripts/ci/deploy.sh <development|staging|production>
 set -euo pipefail
+node scripts/check-release-identity.mjs
 
 ENV_NAME="${1:?environment}"
 : "${CLOUDFLARE_API_TOKEN:?}" "${CLOUDFLARE_ACCOUNT_ID:?}" "${TREE:?}" "${SHA256:?}" "${COMMIT:?}" "${RUN_ID:?}"

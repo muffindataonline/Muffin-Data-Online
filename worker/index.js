@@ -192,6 +192,7 @@ const site = {
       if (url.pathname === "/internal/outreach/outcome" || url.pathname === "/internal/outreach/draft/approve" ||
           url.pathname === "/internal/mail/inbox" ||
           url.pathname === "/internal/mail/sent-evidence" || url.pathname === "/internal/mail/crm-link" ||
+          url.pathname === "/internal/mail/reply/prepare" || url.pathname === "/internal/mail/reply/opt-out" ||
           url.pathname === "/internal/mail/reply/content" || url.pathname === "/internal/mail/reply/approve" ||
           url.pathname === "/internal/mail/reply/reconcile") {
         return handleInternalRequest(req, env);

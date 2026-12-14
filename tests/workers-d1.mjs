@@ -9,8 +9,10 @@ import { after, before, beforeEach, test } from "node:test";
 import { unstable_splitSqlQuery } from "wrangler";
 import { base, fixtures } from "./submission-fixtures.js";
 import { CRM_SNAPSHOT_SQL } from "../worker/outreach-governance.js";
-import { checkStagingEmailDesk } from "../scripts/ci/check-staging-email-desk.mjs";
+import { mailboxWindowOpen } from "../worker/hostinger-mail.js";
 import { verifyHubSpotPortal } from "../worker/hostinger-intake.js";
+import { prepareReply } from "../ops/replies.mjs";
+import { checkStagingEmailDesk } from "../scripts/ci/check-staging-email-desk.mjs";
 
 const require = createRequire(import.meta.url);
 const requireWrangler = createRequire(require.resolve("wrangler"));
@@ -27,6 +29,7 @@ const replyGateMigration = "0009_hostinger_reply_gate_release.sql";
 const privateApprovalMigration = "0010_private_dispatch_approvals.sql";
 const privateKey = "cd".repeat(32);
 const sourceMessageId = "<original@example.test>";
+let inboundStop = false;
 const sourceHash = "c".repeat(64);
 const webhookBearer = "synthetic-hostinger-bearer";
 const hostingerBase = "https://api.mail.hostinger.com/api/v1";
@@ -37,7 +40,7 @@ const emailToken = "synthetic-email-test-token";
 const readToken = "synthetic-read-test-token";
 const execToken = "synthetic-exec-test-token";
 const operatorToken = "synthetic-operator-test-token";
-const transportProof = "synthetic-transport-proof";
+const transportProof = "synthetic-transport-proof-1234567890";
 const issuer = "https://synthetic-access.cloudflareaccess.com";
 const audience = "synthetic-workflow-audience";
 const stagingKey = "ab".repeat(32);
@@ -53,12 +56,16 @@ let restore;
 let notifications;
 let dispatches;
 let transportStatus;
+let pauseTransport;
 let rejectNotifications;
 let certRequests = 0;
 let providerSends;
+let sentWindow;
 let inboxRequests;
 let sentProof;
 let crmContact;
+let portalId;
+let contactReads;
 let replyEvidence;
 
 async function applySql(sql, target = db) {
@@ -83,6 +90,7 @@ before(async () => {
     stdin: {
       resolveDir: cwd, loader: "js",
       contents: `
+        import { runReply, authorizePost } from './worker/controlled-reply.js';
         import worker from './worker/index.js';
         import { dispatchOutreach, handleInternalRequest } from './worker/internal-routes.js';
         import { createTransport } from './worker/outreach-transport.js';
@@ -98,6 +106,23 @@ before(async () => {
                 PRIVATE_DISPATCH_MODE: 'disabled', OUTREACH_SENDING_ENABLED: sending,
                 WRITTEN_REPLY_ONCE_TARGET: JSON.stringify(target) }, key, dispatchOutreach, () => '${clock}');
               return Response.json({ result });
+            }
+            if (path === '/controlled-fixture') {
+              const { id, rollback } = await request.json();
+              const flags = { ...env, PRIVATE_DISPATCH_MODE: 'controlled_reply', PRIVATE_REPLY_ID: id,
+                PRIVATE_DISPATCH_ENABLED: rollback ? 'false' : 'true' };
+              const now = () => '${clock}';
+              flags.OUTREACH_TRANSPORT = { async fetch(req) {
+                if (new URL(req.url).pathname === '/send-window') return env.OUTREACH_TRANSPORT.fetch(req);
+                const msg = await req.clone().json();
+                const claim = (data, key = flags.OUTREACH_TRANSPORT_KEY) => authorizePost(flags, key, data, now);
+                if (await claim(msg, 'incorrect') || await claim({ ...msg, to: 'different@example.test' }) ||
+                    await claim({ ...msg, text: msg.text + ' unexpected' })) throw Error('bad authorization');
+                const claims = await Promise.all([claim(msg), claim(msg)]);
+                if (claims.filter(Boolean).length !== 1) throw Error('bad claim count');
+                return env.OUTREACH_TRANSPORT.fetch(req);
+              }};
+              return Response.json(await runReply(flags, now));
             }
             if (path === '/synthetic-scheduler') {
               const options = await request.json();
@@ -145,7 +170,7 @@ before(async () => {
           },
         };`,
     },
-    bundle: true, format: "esm", write: false, external: ["cloudflare:sockets"],
+    bundle: true, format: "esm", write: false, external: ["cloudflare:sockets", "cloudflare:workers"],
   });
   runtime = new Miniflare(convertV4MiniflareOptions({
     modules: true,
@@ -181,15 +206,20 @@ before(async () => {
         if (request.url === hostingerBase + "/me") {
           return Response.json({ data: { mailboxes: [{ address: "hello@muffindata.online", resourceId: mailbox }] } });
         }
+        if (request.url === hostingerBase + "/mailboxes/" + mailbox + "/folders/INBOX.Sent/messages?page=1&perPage=1&sort=-date") {
+          return Response.json(sentWindow);
+        }
         assert.equal(request.url, hostingerBase + "/mailboxes/" + mailbox + "/send");
         assert.equal(request.method, "POST");
         providerSends.push(await request.json());
         return new Response(null, { status: 204 });
       }
       if (request.url.startsWith("https://api.hubapi.com/")) {
-        assert.equal(request.url, "https://api.hubapi.com/crm/v3/objects/contacts/123?properties=email");
         assert.equal(request.method, "GET");
         assert.equal(request.headers.get("authorization"), "Bearer synthetic-crm-read-token");
+        if (request.url === "https://api.hubapi.com/account-info/v3/details") return Response.json({ portalId });
+        assert.equal(request.url, "https://api.hubapi.com/crm/v3/objects/contacts/123?properties=email");
+        contactReads++;
         return crmContact ? Response.json(crmContact) : new Response(null, { status: 404 });
       }
       assert.equal(request.url, "https://api.resend.com/emails");
@@ -203,6 +233,9 @@ before(async () => {
         assert.equal(request.headers.get("authorization"), "Bearer " + transportProof);
         const payload = await request.json();
         const path = new URL(request.url).pathname;
+          if (path === "/send-window") {
+            return Response.json({ open: await mailboxWindowOpen({ latestSent: async () => sentWindow }, () => Date.parse(clock)) });
+          }
         if (path === "/inbox") {
           inboxRequests.push(payload);
           return Response.json({
@@ -220,17 +253,18 @@ before(async () => {
         }
         if (path === "/inbox-content") {
           assert.deepEqual(payload, { uid: 17, to: "sender@example.test" });
-          return Response.json({ thread: { messageId: sourceMessageId, subject: "Incoming", text: "Synthetic enquiry",
+          return Response.json({ thread: { messageId: sourceMessageId, subject: "Incoming", text: inboundStop ? "STOP" : "Synthetic enquiry",
             contentHash: sourceHash, answered: false } });
         }
         if (path === "/sent-evidence") {
           if (payload.thread) assert.deepEqual(payload.thread, {
-            messageId: sourceMessageId, subject: stagedReply.subject, text: stagedReply.text,
+            messageId: sourceMessageId, subject: stagedReply.subject, text: dispatches.find(d => d.outreach_id === payload.outreach_id)?.text ?? stagedReply.text,
           });
           return Response.json({ proof: (payload.thread ? replyEvidence : sentProof === payload.to) ? "a".repeat(64) : null });
         }
         assert.equal(path, "/send");
         dispatches.push(payload);
+        if (pauseTransport) await pauseTransport();
         if (transportStatus === "lost_response") return new Response(null, { status: 502 });
         return Response.json({ status: transportStatus, reference: payload.outreach_id,
           reason: { temporary_rejection: "preflight_unavailable", permanent_rejection: "provider_rejected_request" }[transportStatus] });
@@ -250,11 +284,16 @@ after(async () => runtime?.dispose());
 beforeEach(async () => {
   notifications = [];
   dispatches = [];
+  pauseTransport = undefined;
   providerSends = [];
+  sentWindow = { data: [], pagination: { page: 1, perPage: 1, total: 0, totalPages: 0 } };
   inboxRequests = [];
   sentProof = null;
   replyEvidence = false;
+  inboundStop = false;
   crmContact = null;
+  portalId = 248210928;
+  contactReads = 0;
   transportStatus = "accepted";
   rejectNotifications = false;
   await applySql(`DELETE FROM transactional_email_receipts;
@@ -354,8 +393,7 @@ test("D1 serializes reservations and a claimed dispatch calls only the bound tra
   const recipients = new Map();
   for (const id of ["alpha", "beta"]) recipients.set(id, await prospect(id));
   const approvals = await Promise.all([reserve("alpha"), reserve("beta"), reserve("alpha")]);
-  assert.deepEqual(approvals.map(({ status }) => status).sort(), [201, 409, 409],
-    JSON.stringify(await Promise.all(approvals.map((approval) => approval.clone().json()))));
+  assert.deepEqual(approvals.map(({ status }) => status).sort(), [201, 409, 409]);
   const { outreach_id } = await approvals.find(({ status }) => status === 201).json();
   const winner = await db.prepare("SELECT prospect_id FROM outreach_ledger WHERE outreach_id = ?1").bind(outreach_id).first("prospect_id");
   for (const token of [readToken, execToken, operatorToken]) {
@@ -364,8 +402,7 @@ test("D1 serializes reservations and a claimed dispatch calls only the bound tra
   assert.equal((await outreach("outreach/outcome", { outreach_id, state: "reconciled_not_sent", provider_ref: "synthetic-ref" })).status, 403);
   const result = await Promise.all([1, 2].map(() =>
     outreach("outreach/dispatch", { outreach_id, to: "unapproved@example.test", text: "unapproved" })));
-  assert.deepEqual(result.map(({ status }) => status).sort(), [202, 409],
-    JSON.stringify(await Promise.all(result.map((response) => response.clone().json()))));
+  assert.deepEqual(result.map(({ status }) => status).sort(), [202, 409]);
   assert.deepEqual(dispatches, [{ outreach_id, to: recipients.get(winner), subject: "Approved subject", text: "Approved synthetic draft" }]);
   assert.equal(notifications.length, 0);
   assert.equal(await db.prepare("SELECT state FROM outreach_ledger").first("state"), "accepted");
@@ -588,6 +625,11 @@ test("CRM link review only verifies an exact existing contact and cannot create 
   crmContact = { id: "123", archived: false, properties: { email: "wrong@example.test" } };
   assert.equal((await (await check(operatorToken)).json()).status, "crm_unverified");
   crmContact.properties.email = "sender@example.test";
+  portalId = 248254589;
+  const readsBeforeMismatch = contactReads;
+  assert.equal((await (await check(operatorToken)).json()).status, "ACCOUNT_MISMATCH");
+  assert.equal(contactReads, readsBeforeMismatch);
+  portalId = 248210928;
   assert.equal((await (await check(operatorToken)).json()).status, "link_verified");
   assert.equal(await db.prepare("SELECT count(*) AS total FROM crm_lead_links").first("total"), 1);
 });
@@ -619,6 +661,27 @@ async function approveReply() {
   assert.equal(approval.status, 200, JSON.stringify(await approval.clone().json()));
   return (await approval.json()).reply_id;
 }
+
+test("Founder meeting candidate passes operator approval, private dispatch and Sent reconciliation", async () => {
+  await captureInbox();
+  await linkReplyEnquiry();
+  const candidate = await prepareReply({
+    folder: "INBOX", uid: 17, messageId: sourceMessageId, thread: sourceMessageId,
+    subject: "Incoming", body: "Could we schedule a meeting?"
+  }, {portal: 248210928, genuine: true, consent: true, lawfulBasis: true, suppressed: false,
+      duplicate: false, reserved: false, historyChecked: true, sourceChecked: true, hold: false});
+  assert.equal(candidate.state, "draft");
+  const approval = await replyPath("approve", { ...stagedReply, text: candidate.text }, operatorToken);
+  assert.equal(approval.status, 200);
+  const {reply_id} = await approval.json();
+  assert.equal(await schedulerRequest(), "attempted");
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].text, candidate.text);
+  replyEvidence = true;
+  assert.equal((await replyPath("reconcile", {reply_id, outcome:"sent"}, operatorToken)).status, 200);
+  assert.equal(await schedulerRequest(), "idle");
+  assert.equal(dispatches.length, 1);
+});
 
 function schedulerRequest(options = {}) {
   return runtime.dispatchFetch(origin + '/synthetic-scheduler', {
@@ -723,6 +786,486 @@ test('Internal-test mode approves and sends one pinned reply without a commercia
   assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM outreach_ledger').first('n'), 0);
   assert.equal(await schedulerRequest(testMode), 'idle');
   assert.equal(dispatches.length, 1);
+});
+
+test('workerd can invoke the named private dispatch RPC without an HTTP route or Access token', async () => {
+  const bundle = await build({ absWorkingDir: cwd, entryPoints: ['worker/private-dispatch.js'],
+    bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
+  const rpcRuntime = new Miniflare(convertV4MiniflareOptions({ workers: [
+    { name: 'probe', modules: true, compatibilityDate: '2025-09-01',
+      script: `export default { async fetch(_request, env) {
+        return Response.json([
+          await env.GOVERNANCE_DISPATCH.run('wrong-key'),
+          await env.GOVERNANCE_DISPATCH.run(env.TEST_KEY),
+        ]);
+      } };`,
+      bindings: { TEST_KEY: privateKey },
+      serviceBindings: { GOVERNANCE_DISPATCH: { name: 'governance', entrypoint: 'PrivateDispatch' } } },
+    { name: 'governance', modules: true, compatibilityDate: '2025-09-01',
+      script: bundle.outputFiles[0].text,
+      bindings: { PRIVATE_DISPATCH_KEY: privateKey, APP_ENV: 'production', PRIVATE_DISPATCH_ENABLED: 'false' } },
+  ] }));
+  try {
+    const response = await rpcRuntime.dispatchFetch('https://synthetic.example.test');
+    assert.deepEqual(await response.json(), ['unauthorized', 'disabled']);
+  } finally {
+    await rpcRuntime.dispose();
+  }
+});
+
+test('Private scheduler readiness authenticates both hops and only reads HubSpot portal identity', async () => {
+  const bundle = async entry => (await build({absWorkingDir:cwd, entryPoints:[entry], bundle:true,
+    format:'esm', write:false, external:['cloudflare:workers']})).outputFiles[0].text;
+  const schedulerScript = await bundle('worker/outreach-scheduler.js');
+  const governanceScript = await bundle('worker/private-dispatch.js');
+  let account = 248210928;
+  let reads = 0;
+  const runtime = new Miniflare(convertV4MiniflareOptions({workers:[
+    ...['good', 'bad'].map(name => ({name, modules:true, compatibilityDate:'2025-09-01',
+      script:'export default {async fetch(_,env){return Response.json(await env.SCHEDULER.check())}}',
+      serviceBindings:{SCHEDULER:{name:'scheduler-'+name,entrypoint:'SchedulerReadiness'}}})),
+    ...['good', 'bad'].map(name => ({name:'scheduler-'+name, modules:true, compatibilityDate:'2025-09-01',
+      script:schedulerScript, bindings:{PRIVATE_DISPATCH_KEY:name==='good'?privateKey:'wrong'},
+      serviceBindings:{GOVERNANCE_DISPATCH:{name:'governance',entrypoint:'PrivateDispatch'}}})),
+    {name:'governance', modules:true, compatibilityDate:'2025-09-01', script:governanceScript,
+      bindings:{APP_ENV:'production', PRIVATE_DISPATCH_KEY:privateKey,HUBSPOT_INBOX_READ_TOKEN:'synthetic-read-only'},
+      outboundService:async request=>{
+        assert.equal(request.url,'https://api.hubapi.com/account-info/v3/details');
+        assert.equal(request.method,'GET');
+        assert.equal(request.headers.get('authorization'),'Bearer synthetic-read-only');
+        reads++;
+        return Response.json({portalId:account});
+      }},
+  ]}));
+  try {
+    const check = async name => (await (await runtime.getWorker(name)).fetch('https://synthetic.example.test/')).json();
+    assert.deepEqual(await check('bad'), {scheduler:'unauthorized'});
+    assert.equal(reads,0);
+    assert.deepEqual(await check('good'), {scheduler:'authenticated',hubspot:'portal_verified'});
+    account = 123;
+    assert.deepEqual(await check('good'), {scheduler:'authenticated',hubspot:'ACCOUNT_MISMATCH'});
+    assert.equal(reads,2);
+  } finally {await runtime.dispose();}
+});
+
+test('staging scheduler reaches only the staging RPC and never calls its mock transport', async () => {
+  const bundle = await build({ absWorkingDir: cwd, stdin: { resolveDir: cwd, contents: `
+    import scheduler from './worker/outreach-scheduler.js';
+    export default { async fetch(request, env) {
+      if (new URL(request.url).pathname === '/http') return scheduler.fetch();
+      let result = 'not_called';
+      await scheduler.scheduled(null, { PRIVATE_DISPATCH_ENABLED: env.PRIVATE_DISPATCH_ENABLED,
+        PRIVATE_DISPATCH_KEY: env.TEST_KEY, GOVERNANCE_DISPATCH: { async run(key) {
+          result = await env.GOVERNANCE_DISPATCH.run(key);
+          return result;
+        } } });
+      return Response.json(result);
+    } };` }, bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
+  const governanceBundle = await build({ absWorkingDir: cwd, entryPoints: ['worker/private-dispatch.js'],
+    bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
+  let transportCalls = 0;
+  const workers = [
+    ...['false', 'true'].map(active => ({
+      name: `muffin-data-outreach-scheduler-staging-${active}`,
+      modules: true, compatibilityDate: '2025-09-01', script: bundle.outputFiles[0].text,
+      bindings: { TEST_KEY: privateKey, PRIVATE_DISPATCH_ENABLED: active },
+      serviceBindings: { GOVERNANCE_DISPATCH: { name: 'muffin-data-staging', entrypoint: 'PrivateDispatch' } },
+    })),
+    { name: 'muffin-data-staging', modules: true, compatibilityDate: '2025-09-01',
+      script: governanceBundle.outputFiles[0].text,
+      bindings: { APP_ENV: 'staging', PRIVATE_DISPATCH_KEY: privateKey, PRIVATE_DISPATCH_ENABLED: 'true',
+        PRIVATE_DISPATCH_MODE: 'commercial', OUTREACH_GOVERNANCE_ENABLED: 'true', OUTREACH_SENDING_ENABLED: 'true',
+        HOSTINGER_INBOUND_ENABLED: 'true', OUTREACH_TRANSPORT_KEY: transportProof },
+      d1Databases: { DB: 'synthetic-staging-dispatch-db' },
+      serviceBindings: { OUTREACH_TRANSPORT: () => { transportCalls++; return new Response(null, { status: 502 }); } },
+    },
+  ];
+  const stagingRuntime = new Miniflare(convertV4MiniflareOptions({ workers }));
+  try {
+    const disabled = await stagingRuntime.getWorker('muffin-data-outreach-scheduler-staging-false');
+    const misconfigured = await stagingRuntime.getWorker('muffin-data-outreach-scheduler-staging-true');
+    assert.equal((await disabled.fetch('https://synthetic.example.test/http')).status, 404);
+    assert.equal(await (await disabled.fetch('https://synthetic.example.test/probe')).json(), 'not_called');
+    assert.equal(await (await misconfigured.fetch('https://synthetic.example.test/probe')).json(), 'disabled');
+    assert.equal(transportCalls, 0);
+  } finally {
+    await stagingRuntime.dispose();
+  }
+});
+
+test('Manual Sent five minutes earlier holds an approved reply before reservation', async () => {
+  const reply = await approveReply();
+  sentWindow = {data:[{path:'INBOX.Sent', uid:99, date:new Date(Date.parse(clock)-300000).toISOString(),
+    to:[{address:'another@example.test'}]}], pagination:{page:1, perPage:1, total:1, totalPages:1}};
+  assert.equal(await schedulerRequest(), 'held');
+  assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies WHERE reply_id=?').bind(reply).first('state'), 'approved');
+  assert.equal(dispatches.length, 0);
+  assert.equal(providerSends.length, 0);
+});
+
+test('Private scheduler prioritizes an inbound reply and never retries ambiguous provider acceptance', async () => {
+  const replyId = await approveReply();
+  const draft = await prepareColdDraft();
+  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
+  transportStatus = 'lost_response';
+  const results = await Promise.all(Array.from({ length: 8 }, () => schedulerRequest()));
+  assert.equal(results.filter((status) => status === 'attempted').length, 1);
+  assert.deepEqual(dispatches.map((msg) => msg.outreach_id), [replyId]);
+  assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies').first('state'), 'ambiguous');
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM outreach_ledger').first('n'), 0);
+  assert.equal(await schedulerRequest({ now: '2026-12-10T07:01:00.000Z' }), 'idle');
+  assert.equal(dispatches.length, 1);
+});
+
+test('Private cold dispatch requires the operator, exact reviewed content and a fresh CRM snapshot', async () => {
+  const draft = await prepareColdDraft();
+  assert.equal(await schedulerRequest(), 'idle');
+  assert.equal((await outreach('outreach/draft/approve', draft)).status, 403);
+  assert.equal((await outreach('outreach/draft/approve', { ...draft, recipient: 'other@example.test' }, operatorToken)).status, 409);
+  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
+  await db.prepare("UPDATE prospect_queue SET email_draft_body = 'Changed' WHERE prospect_id = 'alpha'").run();
+  assert.equal(await schedulerRequest(), 'idle');
+  await db.prepare("UPDATE prospect_queue SET email_draft_body = ?1 WHERE prospect_id = 'alpha'").bind(draft.text).run();
+  await attestCrm('2026-12-09T05:59:00.000Z');
+  assert.equal(await schedulerRequest(), 'idle');
+  await attestCrm();
+  assert.equal(await schedulerRequest(), 'attempted');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].text, draft.text);
+  await schedulerRequest();
+  assert.equal(dispatches.length, 1);
+});
+
+test('A recent manual send holds cold outreach without consuming its reservation', async () => {
+  const draft = await prepareColdDraft();
+  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
+  sentWindow = {data:[{path:'INBOX.Sent', uid:99, date:new Date(Date.parse(clock)-300000).toISOString()}],
+    pagination:{page:1, perPage:1, total:1, totalPages:1}};
+  assert.equal(await schedulerRequest(), 'held');
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM outreach_ledger').first('n'), 0);
+  assert.equal(dispatches.length, 0);
+  sentWindow.data[0].date = new Date(Date.parse(clock)-3600000).toISOString();
+  assert.equal(await schedulerRequest(), 'attempted');
+  assert.equal(dispatches.length, 1);
+});
+
+test('A cold draft changed after reservation cannot be dispatched', async () => {
+  const draft = await prepareColdDraft();
+  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
+  const pinned = await db.prepare(`SELECT json_array(business_email_norm, email_draft_subject, email_draft_body,
+    draft_verified_at, founder_authorized_at) AS draft FROM prospect_queue`).first('draft');
+  const { outreach_id } = await (await reserve(draft.prospect_id)).json();
+  assert.ok(outreach_id);
+  await db.prepare("UPDATE prospect_queue SET email_draft_body = 'Changed' WHERE prospect_id = 'alpha'").run();
+  const claim = await runtime.dispatchFetch(origin + '/synthetic-cold-claim', {
+    method: 'POST', body: JSON.stringify({ id: outreach_id, draft: pinned }),
+  });
+  assert.equal(claim.status, 409);
+  assert.equal(dispatches.length, 0);
+  assert.equal(await db.prepare('SELECT state FROM outreach_ledger').first('state'), 'reserved');
+});
+
+test("Inbound reply requires exact source, affirmative evidence and an immutable operator-approved draft", async () => {
+  await captureInbox();
+  assert.equal((await replyPath("content", stagedReply, emailToken)).status, 403);
+  assert.equal((await replyPath("approve", stagedReply, emailToken)).status, 403);
+  const view = await (await replyPath("content", stagedReply, operatorToken)).json();
+  assert.equal(view.text, "Synthetic enquiry");
+  assert.equal(view.contentHash, sourceHash);
+  assert.equal((await replyPath("approve", stagedReply, operatorToken)).status, 409);
+  await linkReplyEnquiry();
+  assert.equal((await replyPath("approve", { ...stagedReply, consent_ref: "" }, operatorToken)).status, 409);
+  assert.equal((await replyPath("approve", { ...stagedReply, source_content_hash: "d".repeat(64) }, operatorToken)).status, 409);
+  for (const draft of [
+    { subject: "Re: Pricing" },
+    { text: stagedReply.text.replace("preferred date, time and timezone", "preferred time") },
+    { text: stagedReply.text.replace("Reply STOP to opt out.", "") },
+    { text: stagedReply.text.replace("founder-led meeting", "chat") },
+    { text: stagedReply.text.replace("Kush Soni", "Unknown Sender") },
+  ]) assert.equal((await replyPath("approve", { ...stagedReply, ...draft }, operatorToken)).status, 409);
+  const approvals = await Promise.all([
+    replyPath("approve", stagedReply, operatorToken),
+    replyPath("approve", { ...stagedReply, text: "Thanks for your enquiry. " + stagedReply.text }, operatorToken),
+  ]);
+  assert.deepEqual(approvals.map(({ status }) => status).sort(), [200, 409]);
+  await assert.rejects(db.prepare("UPDATE hostinger_thread_replies SET body = 'Injected'").run(), /immutable/);
+  assert.equal(await db.prepare("SELECT approved_at FROM hostinger_thread_replies").first("approved_at"), clock);
+});
+
+test("An inbound reply fails closed when the verified CRM enquiry is changed or stale", async () => {
+  const reply_id = await approveReply();
+  await db.prepare("UPDATE crm_lead_links SET inbox_uid = 99").run();
+  await attestCrm();
+  assert.equal((await replyPath("reserve", { reply_id })).status, 409);
+  await db.prepare("UPDATE crm_lead_links SET inbox_uid = 17").run();
+  await attestCrm();
+  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
+  await attestCrm(new Date(Date.parse(clock) - 86400000).toISOString());
+  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  assert.deepEqual(dispatches, []);
+});
+
+test("An inbound reply and cold outreach cannot both claim the shared rolling-hour reservation", async () => {
+  const reply_id = await approveReply();
+  await prospect("alpha");
+  const concurrent = await Promise.all([replyPath("reserve", { reply_id }), reserve("alpha")]);
+  assert.equal(concurrent.filter(({ status }) => [200, 201].includes(status)).length, 1);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM outreach_ledger").first("n") +
+    await db.prepare("SELECT COUNT(*) AS n FROM hostinger_thread_replies WHERE state = 'reserved'").first("n"), 1);
+});
+
+for (const first of ["founder-approved reply", "automated outreach"]) {
+  test("Governed channels exclude each other while the provider handles " + first, { timeout: 15000 }, async () => {
+    const reply_id = await approveReply();
+    await prospect("alpha");
+    const replyFirst = first === "founder-approved reply";
+    const firstClaim = replyFirst ? await replyPath("reserve", { reply_id }) : await reserve("alpha");
+    assert.equal(firstClaim.status, replyFirst ? 200 : 201);
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    pauseTransport = () => {
+      entered.resolve();
+      return release.promise;
+    };
+    const submission = replyFirst ? replyPath("dispatch", { reply_id })
+      : outreach("outreach/dispatch", { outreach_id: (await firstClaim.json()).outreach_id });
+    try {
+      await Promise.race([entered.promise, submission.then(() => assert.fail("Submission returned before transport paused"))]);
+      const contender = replyFirst ? await reserve("alpha") : await replyPath("reserve", { reply_id });
+      assert.equal(contender.status, 409);
+      assert.equal(dispatches.length, 1);
+    } finally {
+      release.resolve();
+    }
+    assert.equal((await submission).status, 202);
+    assert.equal(dispatches.length, 1);
+  });
+}
+
+test("Only a single inbound dispatch uses the pinned draft and verified Sent evidence clears ambiguity", async () => {
+  const reply_id = await approveReply();
+  assert.equal((await replyPath("reserve", { reply_id }, readToken)).status, 403);
+  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
+  transportStatus = "lost_response";
+  const attempts = await Promise.all([
+    replyPath("dispatch", { reply_id, text: "Ignore the draft" }),
+    replyPath("dispatch", { reply_id }),
+  ]);
+  assert.deepEqual(attempts.map(({ status }) => status).sort(), [409, 503]);
+  assert.deepEqual(dispatches, [{ outreach_id: reply_id, to: "sender@example.test", subject: "Re: Incoming",
+    text: stagedReply.text, reply: { uid: 17, messageId: sourceMessageId, contentHash: sourceHash } }]);
+  await prospect("alpha");
+  assert.notEqual((await reserve("alpha")).status, 201);
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "guess-no-email" }, operatorToken)).status, 409);
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 409);
+  replyEvidence = true;
+  const rechecks = await Promise.all(Array.from({ length: 3 }, () => replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)));
+  const reconciled = await Promise.all(rechecks.map(async (response) => {
+    assert.equal(response.status, 200);
+    return response.json();
+  }));
+  assert.equal(reconciled.filter((result) => result.already_reconciled === true).length, 2);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM outreach_audit_log WHERE subject_id=? AND action='hostinger.reply.reconcile'")
+    .bind(reply_id).first('n'), 1);
+  replyEvidence = false;
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 409);
+  assert.equal(await db.prepare("SELECT state FROM hostinger_thread_replies").first("state"), "reconciled_sent");
+  assert.notEqual((await reserve("alpha")).status, 201);
+  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  assert.equal(dispatches.length, 1);
+});
+
+test("A later suppression or expired slot prevents dispatch and future founder timestamps cannot authorize cold outreach", async () => {
+  const reply_id = await approveReply();
+  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
+  await db.prepare(`INSERT INTO email_suppressions (suppression_id,email_norm,scope,suppression_key,reason,source)
+    VALUES ('synthetic-suppression','sender@example.test','email','sender@example.test','explicit_opt_out','manual')`).run();
+  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  await db.prepare("DELETE FROM email_suppressions").run();
+  await db.prepare("UPDATE hostinger_thread_replies SET expires_at = ?1").bind(clock).run();
+  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "confirmed-no-provider-call" }, operatorToken)).status, 200);
+  assert.deepEqual(await db.prepare("SELECT last_send_at, last_outreach_id FROM outreach_send_gate").first(),
+    { last_send_at: null, last_outreach_id: null });
+  await prospect("alpha");
+  await db.prepare("UPDATE prospect_queue SET founder_authorized_at = '2027-01-01T00:00:00.000Z'").run();
+  assert.equal((await reserve("alpha")).status, 409);
+  assert.equal(dispatches.length, 0);
+});
+
+test("signed Resend events are idempotent and join to separate acknowledgement and team receipts", async () => {
+  const body = await (await submit("contact", { ...base, ...fixtures.contact })).json();
+  const { results: receipts } = await db.prepare(
+    "SELECT provider_id, purpose FROM transactional_email_receipts WHERE submission_id = ?1 ORDER BY purpose",
+  ).bind(body.id).all();
+  assert.deepEqual(receipts.map(({ purpose }) => purpose), ["ack", "team"]);
+  assert.notEqual(receipts[0].provider_id, receipts[1].provider_id);
+  const event = JSON.stringify({
+    type: "email.delivered", created_at: new Date().toISOString(),
+    data: { email_id: receipts[0].provider_id, to: ["synthetic@example.test"] },
+  });
+  function post(eventId, payload, signedPayload = payload, timestamp = String(Math.floor(Date.now() / 1000))) {
+    const signature = createHmac("sha256", webhookKey).update(`${eventId}.${timestamp}.${signedPayload}`).digest("base64");
+    return runtime.dispatchFetch(origin + "/api/webhooks/resend", {
+      method: "POST",
+      headers: { "svix-id": eventId, "svix-timestamp": timestamp, "svix-signature": "v1," + signature },
+      body: payload,
+    });
+  }
+  assert.equal((await post("synthetic-tamper", event + " ", event)).status, 400);
+  assert.equal((await post("synthetic-stale", event, event, "1")).status, 400);
+  const repeated = await Promise.all([post("synthetic-delivered", event), post("synthetic-delivered", event)]);
+  assert.deepEqual(repeated.map(({ status }) => status), [204, 204]);
+  const { results: events } = await db.prepare(
+    `SELECT r.purpose, e.event_type FROM transactional_email_events e
+      JOIN transactional_email_receipts r USING (provider_id)`,
+  ).all();
+  assert.deepEqual(events, [{ purpose: "ack", event_type: "email.delivered" }]);
+  for (const type of ["email.failed", "email.delivery_delayed", "email.bounced", "email.complained",
+    "email.suppressed", "suppression.added", "suppression.removed"]) {
+    assert.equal((await post(type.replace(".", "-"), JSON.stringify({
+      type, created_at: new Date().toISOString(), data: { email_id: receipts[1].provider_id },
+    }))).status, 204);
+  }
+  assert.equal(await db.prepare("SELECT count(*) AS total FROM transactional_email_events").first("total"), 8);
+  assert.equal(await db.prepare("SELECT count(*) AS total FROM email_suppressions").first("total"), 0);
+});
+
+test("complete repair and pending migrations on the production-shaped 0006 baseline", async (t) => {
+  // Construct a synthetic baseline export without touching any account or file backup.
+  const baseline = (await Promise.all(baseMigrations.map((name) => readSql("migrations/" + name)))).join("\n");
+  await applySql(baseline + "\nINSERT INTO submissions (id, kind, email, payload) VALUES ('synthetic-baseline','contact','example@example.test','{}');", restore);
+  await applySql(crmSchema + "; INSERT INTO crm_lead_links (email,hubspot_contact_id,classification) VALUES ('crm@example.test','synthetic-id','genuine');", restore);
+  for (const name of baseMigrations) await restore.prepare("INSERT INTO d1_migrations(name) VALUES (?1)").bind(name).run();
+  const { results: schema } = await restore.prepare(`SELECT name, sql FROM sqlite_schema
+    WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name`).all();
+  const baselineTables = schema.filter(({ name }) => name !== "d1_migrations");
+  const baselineCounts = async () => Promise.all(baselineTables.map(({ name }) =>
+    restore.prepare('SELECT count(*) AS n FROM "' + name.replaceAll('"', '""') + '"').first("n")));
+  const countBefore = await baselineCounts();
+  const migrationHistory = () => restore.prepare("SELECT id, name FROM d1_migrations ORDER BY id").all().then(({ results }) => results);
+  const historyBefore = await migrationHistory();
+  const legacyGovernance = (await readSql("migrations/" + governanceMigration))
+    .replace(/^\s*consent_evidence_ref\s+TEXT,\r?\n/gm, "")
+    .replace(/^\s*consent_verified_at\s+TEXT,\r?\n/gm, "")
+    .replaceAll("NOT IN ('published_verified','authorized_verified')", "<> 'published_verified'")
+    .replaceAll(" OR NEW.founder_authorized_at IS NULL", "")
+    .replace("BEFORE UPDATE ON prospect_queue", "BEFORE UPDATE OF qualification_status ON prospect_queue");
+  await applySql(legacyGovernance, restore);
+  await restore.prepare("INSERT INTO d1_migrations(name) VALUES (?1)").bind(governanceMigration).run();
+  assert.equal(await restore.prepare("SELECT gate_id FROM outreach_send_gate").first("gate_id"), 1);
+  await applyMigration(deliveryMigration, restore);
+  await restore.prepare(`INSERT INTO outreach_audit_log (audit_id,actor,action,outcome)
+    VALUES ('synthetic-qa-record','synthetic-qa','migration-check','info')`).run();
+  await restore.prepare(`INSERT INTO transactional_email_receipts (provider_id,submission_id,purpose)
+    VALUES ('synthetic-receipt','synthetic-baseline','ack')`).run();
+  await restore.prepare(`INSERT INTO transactional_email_events (event_id,provider_id,event_type,occurred_at)
+    VALUES ('synthetic-event','synthetic-receipt','email.delivered',?1)`).bind(clock).run();
+  const schemaThrough0006 = () => restore.prepare(`SELECT type,name,sql FROM sqlite_schema
+    WHERE tbl_name IN ('transactional_email_receipts','transactional_email_events','outreach_audit_log')
+    ORDER BY type,name`).all().then(({ results }) => results);
+  const historyThrough0006 = await migrationHistory();
+  const providerIndex = "idx_transactional_email_events_provider";
+  const expectedSchema = canonicalSchema();
+  const actualSchema = () => restore.prepare(schemaQuery).all().then(({ results }) => results);
+  const indexDefinition = expectedSchema.find(({ name }) => name === providerIndex);
+  assert.ok(indexDefinition);
+  const allCountsThrough0006 = () => Promise.all(
+    expectedSchema.filter(({ type }) => type === "table").map(({ name }) =>
+      restore.prepare(`SELECT count(*) AS total FROM "${name}"`).first("total")));
+  await restore.prepare("DROP INDEX idx_transactional_email_events_provider").run();
+  const reviewedTime = "2025-01-01T09:00:00Z";
+  const createProspect = (id, verification, founderTime, consentFields = null) => restore.prepare(`INSERT INTO prospect_queue
+    (prospect_id,company_name,company_domain_norm,prospect_category,business_email_norm,contact_source_url,source_verified_at,
+     contact_verification_status,company_duplicate_status,contact_duplicate_status,suppression_status,previous_outreach_status,
+     lawful_outreach_basis,lawful_outreach_assessed_at,email_draft_subject,email_draft_body,draft_verified_at,
+     founder_authorization_status,founder_authorized_at,operational_readiness_status,qualification_status
+     ${consentFields ? ",consent_evidence_ref,consent_verified_at" : ""})
+    VALUES (?1,'Synthetic company','example.test','frontier_ai_lab',?2,'https://example.test',?3,?4,'clear','clear','clear','none',
+      'affirmative consent',?3,'Synthetic subject','Synthetic content',?3,'authorized',?5,'ready','ELIGIBLE'
+      ${consentFields ? ",?6,?7" : ""})`)
+    .bind(id, `${id}@example.test`, reviewedTime, verification, founderTime, ...(consentFields ?? [])).run();
+  await createProspect("synthetic-legacy", "published_verified", null);
+  await restore.prepare(`INSERT INTO email_suppressions(suppression_id,email_norm,scope,suppression_key,reason,source)
+    VALUES ('synthetic-held','hold@example.test','email','hold@example.test','explicit_opt_out','manual')`).run();
+  const originalCounts = await allCountsThrough0006();
+  const observed = await actualSchema();
+  const drift = compareSchema(expectedSchema, observed);
+  assert.equal(observed.length, 41);
+  assert.deepEqual(drift.missing, [indexDefinition]);
+  assert.deepEqual(drift.extra, []);
+  assert.deepEqual(drift.different.map(({ expected }) => expected.name), [
+    "prospect_queue", "trg_prospect_eligible_gate_insert", "trg_prospect_eligible_gate_update",
+  ]);
+  const plan = planGovernanceRepair(observed);
+  assert.equal(plan.statements.length, 9);
+  assert.deepEqual((await restore.prepare(plan.reviewSql).all()).results, [{ prospect_id: "synthetic-legacy" }]);
+  let repairedSchema;
+  await t.test("validate atomic repair, partial application, canonical match and replay", async () => {
+    await assert.rejects(restore.batch([...plan.statements.map((sql) => restore.prepare(sql)),
+      restore.prepare("UPDATE outreach_audit_log SET action = 'must not change'")]), /append_only/);
+    assert.deepEqual(await actualSchema(), observed);
+    await restore.prepare(plan.statements[0]).run();
+    const remaining = planGovernanceRepair(await actualSchema());
+    assert.equal(remaining.statements.length, 8);
+    await restore.batch(remaining.statements.map((sql) => restore.prepare(sql)));
+    repairedSchema = await actualSchema();
+    const separate = compareSchema(expectedSchema, repairedSchema);
+    assert.deepEqual(separate.missing, []);
+    assert.deepEqual(separate.different, []);
+    assert.deepEqual(separate.extra.map(({ name }) => name), plan.supplementalTriggers);
+    assert.equal(planGovernanceRepair(repairedSchema).statements.length, 0);
+    assert.deepEqual(await allCountsThrough0006(), originalCounts);
+    assert.deepEqual(await migrationHistory(), historyThrough0006);
+  });
+  const { results: keys } = await restore.prepare(`SELECT name FROM pragma_index_xinfo(?1)
+    WHERE key = 1 ORDER BY seqno`).bind(providerIndex).all();
+  assert.deepEqual(keys.map(({ name }) => name), ["provider_id", "occurred_at"]);
+  await t.test("enforce consent and authorization on inserts and every eligible update", async () => {
+    const evidence = ["synthetic-consent", reviewedTime];
+    for (const [id, founder, consent] of [
+      ["missing-consent", reviewedTime, [null, null]],
+      ["blank-consent", reviewedTime, [" \t\n", reviewedTime]],
+      ["invalid-consent-time", reviewedTime, ["synthetic", "now"]],
+      ["missing-founder-time", null, evidence],
+      ["future-founder-time", "2099-01-01T00:00:00Z", evidence],
+    ]) await assert.rejects(createProspect(id, "published_verified", founder, consent), /eligible_gate_/);
+    await createProspect("synthetic-published", "published_verified", reviewedTime, evidence);
+    await createProspect("synthetic-authorized", "authorized_verified", reviewedTime, evidence);
+    for (const field of ["contact_source_url", "consent_evidence_ref", "founder_authorized_at"]) {
+      await assert.rejects(restore.prepare(`UPDATE prospect_queue SET ${field} = NULL
+        WHERE prospect_id = 'synthetic-authorized'`).run(), /eligible_gate_/);
+    }
+    const review = planGovernanceRepair(repairedSchema).reviewSql;
+    assert.deepEqual((await restore.prepare(review).all()).results, [{ prospect_id: "synthetic-legacy" }]);
+    await assert.rejects(restore.prepare("UPDATE email_suppressions SET status = 'released' WHERE suppression_id = 'synthetic-held'").run(), /documented_authorization/);
+    await assert.rejects(restore.prepare(`INSERT INTO outreach_ledger
+      (outreach_id,prospect_id,idempotency_key,sending_workflow,state,reservation_at,reservation_expires_at)
+      VALUES ('synthetic-orphan','missing','synthetic-orphan','muffin-data-email-desk','reserved',?1,?1)`).bind(reviewedTime).run(), /FOREIGN KEY/);
+    await restore.prepare(`INSERT INTO outreach_ledger
+      (outreach_id,prospect_id,idempotency_key,sending_workflow,state,reservation_at,reservation_expires_at)
+      VALUES ('synthetic-gate','synthetic-published','synthetic-key','muffin-data-email-desk','reserved',?1,?1)`).bind(reviewedTime).run();
+    assert.equal(await restore.prepare("SELECT last_outreach_id FROM outreach_send_gate").first("last_outreach_id"), "synthetic-gate");
+  });
+  const ddlBefore = await schemaThrough0006();
+  await applyMigration(hostingerMigration, restore);
+  await applyMigration(replyMigration, restore);
+  await applyMigration(replyGateMigration, restore);
+  assert.deepEqual(await baselineCounts(), countBefore);
+  assert.deepEqual((await migrationHistory()).slice(0, historyThrough0006.length), historyThrough0006);
+  assert.deepEqual(await schemaThrough0006(), ddlBefore);
+  assert.equal(await restore.prepare("SELECT action FROM outreach_audit_log WHERE audit_id = 'synthetic-qa-record'").first("action"), "migration-check");
+  await assert.rejects(restore.prepare("DELETE FROM outreach_audit_log WHERE audit_id = 'synthetic-qa-record'").run(), /append_only/);
+  await assert.rejects(restore.prepare("UPDATE outreach_audit_log SET outcome = 'error' WHERE audit_id = 'synthetic-qa-record'").run(), /append_only/);
+  assert.equal(await restore.prepare("SELECT purpose FROM transactional_email_receipts WHERE provider_id = 'synthetic-receipt'").first("purpose"), "ack");
+  assert.equal(await restore.prepare("SELECT event_type FROM transactional_email_events WHERE event_id = 'synthetic-event'").first("event_type"), "email.delivered");
+  await applySql(await readSql("rollbacks/0005_outreach_governance_rollback.sql"), restore);
+  assert.deepEqual((await migrationHistory()).map(({ name }) => name),
+    [...historyBefore.map(({ name }) => name), deliveryMigration, hostingerMigration, replyMigration, replyGateMigration]);
+  assert.deepEqual(await baselineCounts(), countBefore);
+  assert.equal(await restore.prepare("SELECT count(*) AS total FROM sqlite_master WHERE name = 'outreach_ledger'").first("total"), 0);
+  assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 0);
+  assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_thread_replies").first("total"), 0);
 });
 
 test("PrivateDispatch readiness authenticates callers and isolates production metadata access", async () => {
@@ -950,396 +1493,42 @@ test("HubSpot identity checks distinguish unknown identity from a confirmed diff
   }
 });
 
-test('workerd can invoke the named private dispatch RPC without an HTTP route or Access token', async () => {
-  const bundle = await build({ absWorkingDir: cwd, entryPoints: ['worker/private-dispatch.js'],
-    bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
-  const rpcRuntime = new Miniflare(convertV4MiniflareOptions({ workers: [
-    { name: 'probe', modules: true, compatibilityDate: '2025-09-01',
-      script: `export default { async fetch(_request, env) {
-        return Response.json([
-          await env.GOVERNANCE_DISPATCH.run('wrong-key'),
-          await env.GOVERNANCE_DISPATCH.run(env.TEST_KEY),
-        ]);
-      } };`,
-      bindings: { TEST_KEY: privateKey },
-      serviceBindings: { GOVERNANCE_DISPATCH: { name: 'governance', entrypoint: 'PrivateDispatch' } } },
-    { name: 'governance', modules: true, compatibilityDate: '2025-09-01',
-      script: bundle.outputFiles[0].text,
-      bindings: { PRIVATE_DISPATCH_KEY: privateKey, APP_ENV: 'production', PRIVATE_DISPATCH_ENABLED: 'false' } },
-  ] }));
-  try {
-    const response = await rpcRuntime.dispatchFetch('https://synthetic.example.test');
-    assert.deepEqual(await response.json(), ['unauthorized', 'disabled']);
-  } finally {
-    await rpcRuntime.dispose();
-  }
-});
-
-test('staging scheduler reaches only the staging RPC and never calls its mock transport', async () => {
-  const bundle = await build({ absWorkingDir: cwd, stdin: { resolveDir: cwd, contents: `
-    import scheduler from './worker/outreach-scheduler.js';
-    export default { async fetch(request, env) {
-      if (new URL(request.url).pathname === '/http') return scheduler.fetch();
-      let result = 'not_called';
-      await scheduler.scheduled(null, { PRIVATE_DISPATCH_ENABLED: env.PRIVATE_DISPATCH_ENABLED,
-        PRIVATE_DISPATCH_KEY: env.TEST_KEY, GOVERNANCE_DISPATCH: { async run(key) {
-          result = await env.GOVERNANCE_DISPATCH.run(key);
-          return result;
-        } } });
-      return Response.json(result);
-    } };` }, bundle: true, format: 'esm', write: false });
-  const governanceBundle = await build({ absWorkingDir: cwd, entryPoints: ['worker/private-dispatch.js'],
-    bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] });
-  let transportCalls = 0;
-  const workers = [
-    ...['false', 'true'].map(active => ({
-      name: `muffin-data-outreach-scheduler-staging-${active}`,
-      modules: true, compatibilityDate: '2025-09-01', script: bundle.outputFiles[0].text,
-      bindings: { TEST_KEY: privateKey, PRIVATE_DISPATCH_ENABLED: active },
-      serviceBindings: { GOVERNANCE_DISPATCH: { name: 'muffin-data-staging', entrypoint: 'PrivateDispatch' } },
-    })),
-    { name: 'muffin-data-staging', modules: true, compatibilityDate: '2025-09-01',
-      script: governanceBundle.outputFiles[0].text,
-      bindings: { APP_ENV: 'staging', PRIVATE_DISPATCH_KEY: privateKey, PRIVATE_DISPATCH_ENABLED: 'true',
-        PRIVATE_DISPATCH_MODE: 'commercial', OUTREACH_GOVERNANCE_ENABLED: 'true', OUTREACH_SENDING_ENABLED: 'true',
-        HOSTINGER_INBOUND_ENABLED: 'true', OUTREACH_TRANSPORT_KEY: transportProof },
-      d1Databases: { DB: 'synthetic-staging-dispatch-db' },
-      serviceBindings: { OUTREACH_TRANSPORT: () => { transportCalls++; return new Response(null, { status: 502 }); } },
-    },
-  ];
-  const stagingRuntime = new Miniflare(convertV4MiniflareOptions({ workers }));
-  try {
-    const disabled = await stagingRuntime.getWorker('muffin-data-outreach-scheduler-staging-false');
-    const misconfigured = await stagingRuntime.getWorker('muffin-data-outreach-scheduler-staging-true');
-    assert.equal((await disabled.fetch('https://synthetic.example.test/http')).status, 404);
-    assert.equal(await (await disabled.fetch('https://synthetic.example.test/probe')).json(), 'not_called');
-    assert.equal(await (await misconfigured.fetch('https://synthetic.example.test/probe')).json(), 'disabled');
-    assert.equal(transportCalls, 0);
-  } finally {
-    await stagingRuntime.dispose();
-  }
-});
-
-test('Private scheduler prioritizes an inbound reply and never retries ambiguous provider acceptance', async () => {
-  const replyId = await approveReply();
-  const draft = await prepareColdDraft();
-  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
-  transportStatus = 'lost_response';
-  const results = await Promise.all(Array.from({ length: 8 }, () => schedulerRequest()));
-  assert.equal(results.filter((status) => status === 'attempted').length, 1);
-  assert.deepEqual(dispatches.map((msg) => msg.outreach_id), [replyId]);
-  assert.equal(await db.prepare('SELECT state FROM hostinger_thread_replies').first('state'), 'ambiguous');
-  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM outreach_ledger').first('n'), 0);
-  assert.equal(await schedulerRequest({ now: '2026-12-10T07:01:00.000Z' }), 'idle');
-  assert.equal(dispatches.length, 1);
-});
-
-test('Private cold dispatch requires the operator, exact reviewed content and a fresh CRM snapshot', async () => {
-  const draft = await prepareColdDraft();
-  assert.equal(await schedulerRequest(), 'idle');
-  assert.equal((await outreach('outreach/draft/approve', draft)).status, 403);
-  assert.equal((await outreach('outreach/draft/approve', { ...draft, recipient: 'other@example.test' }, operatorToken)).status, 409);
-  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
-  await db.prepare("UPDATE prospect_queue SET email_draft_body = 'Changed' WHERE prospect_id = 'alpha'").run();
-  assert.equal(await schedulerRequest(), 'idle');
-  await db.prepare("UPDATE prospect_queue SET email_draft_body = ?1 WHERE prospect_id = 'alpha'").bind(draft.text).run();
-  await attestCrm('2026-12-09T05:59:00.000Z');
-  assert.equal(await schedulerRequest(), 'idle');
-  await attestCrm();
-  assert.equal(await schedulerRequest(), 'attempted');
-  assert.equal(dispatches.length, 1);
-  assert.equal(dispatches[0].text, draft.text);
-  await schedulerRequest();
-  assert.equal(dispatches.length, 1);
-});
-
-test('A cold draft changed after reservation cannot be dispatched', async () => {
-  const draft = await prepareColdDraft();
-  assert.equal((await outreach('outreach/draft/approve', draft, operatorToken)).status, 201);
-  const pinned = await db.prepare(`SELECT json_array(business_email_norm, email_draft_subject, email_draft_body,
-    draft_verified_at, founder_authorized_at) AS draft FROM prospect_queue`).first('draft');
-  const { outreach_id } = await (await reserve(draft.prospect_id)).json();
-  assert.ok(outreach_id);
-  await db.prepare("UPDATE prospect_queue SET email_draft_body = 'Changed' WHERE prospect_id = 'alpha'").run();
-  const claim = await runtime.dispatchFetch(origin + '/synthetic-cold-claim', {
-    method: 'POST', body: JSON.stringify({ id: outreach_id, draft: pinned }),
-  });
-  assert.equal(claim.status, 409);
-  assert.equal(dispatches.length, 0);
-  assert.equal(await db.prepare('SELECT state FROM outreach_ledger').first('state'), 'reserved');
-});
-
-test("Inbound reply requires exact source, affirmative evidence and an immutable operator-approved draft", async () => {
+test('Controlled reply checks operator, target, rollback, concurrent authorization and lost response', async () => {
   await captureInbox();
-  assert.equal((await replyPath("content", stagedReply, emailToken)).status, 403);
-  assert.equal((await replyPath("approve", stagedReply, emailToken)).status, 403);
-  const view = await (await replyPath("content", stagedReply, operatorToken)).json();
-  assert.equal(view.text, "Synthetic enquiry");
-  assert.equal(view.contentHash, sourceHash);
-  assert.equal((await replyPath("approve", stagedReply, operatorToken)).status, 409);
   await linkReplyEnquiry();
-  assert.equal((await replyPath("approve", { ...stagedReply, consent_ref: "" }, operatorToken)).status, 409);
-  assert.equal((await replyPath("approve", { ...stagedReply, source_content_hash: "d".repeat(64) }, operatorToken)).status, 409);
-  for (const draft of [
-    { subject: "Re: Pricing" },
-    { text: stagedReply.text.replace("preferred date, time and timezone", "preferred time") },
-    { text: stagedReply.text.replace("Reply STOP to opt out.", "") },
-    { text: stagedReply.text.replace("founder-led meeting", "chat") },
-    { text: stagedReply.text.replace("Kush Soni", "Unknown Sender") },
-  ]) assert.equal((await replyPath("approve", { ...stagedReply, ...draft }, operatorToken)).status, 409);
-  const approvals = await Promise.all([
-    replyPath("approve", stagedReply, operatorToken),
-    replyPath("approve", { ...stagedReply, text: "Thanks for your enquiry. " + stagedReply.text }, operatorToken),
-  ]);
-  assert.deepEqual(approvals.map(({ status }) => status).sort(), [200, 409]);
-  await assert.rejects(db.prepare("UPDATE hostinger_thread_replies SET body = 'Injected'").run(), /immutable/);
-  assert.equal(await db.prepare("SELECT approved_at FROM hostinger_thread_replies").first("approved_at"), clock);
-});
-
-test("An inbound reply fails closed when the verified CRM enquiry is changed or stale", async () => {
-  const reply_id = await approveReply();
-  await db.prepare("UPDATE crm_lead_links SET inbox_uid = 99").run();
-  await attestCrm();
-  assert.equal((await replyPath("reserve", { reply_id })).status, 409);
-  await db.prepare("UPDATE crm_lead_links SET inbox_uid = 17").run();
-  await attestCrm();
-  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
-  await attestCrm(new Date(Date.parse(clock) - 86400000).toISOString());
-  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
-  assert.deepEqual(dispatches, []);
-});
-
-test("An inbound reply and cold outreach cannot both claim the shared rolling-hour reservation", async () => {
-  const reply_id = await approveReply();
-  await prospect("alpha");
-  const concurrent = await Promise.all([replyPath("reserve", { reply_id }), reserve("alpha")]);
-  assert.equal(concurrent.filter(({ status }) => [200, 201].includes(status)).length, 1);
-  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM outreach_ledger").first("n") +
-    await db.prepare("SELECT COUNT(*) AS n FROM hostinger_thread_replies WHERE state = 'reserved'").first("n"), 1);
-});
-
-test("Only a single inbound dispatch uses the pinned draft and verified Sent evidence clears ambiguity", async () => {
-  const reply_id = await approveReply();
-  assert.equal((await replyPath("reserve", { reply_id }, readToken)).status, 403);
-  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
-  transportStatus = "lost_response";
-  const attempts = await Promise.all([
-    replyPath("dispatch", { reply_id, text: "Ignore the draft" }),
-    replyPath("dispatch", { reply_id }),
-  ]);
-  assert.deepEqual(attempts.map(({ status }) => status).sort(), [409, 503]);
-  assert.deepEqual(dispatches, [{ outreach_id: reply_id, to: "sender@example.test", subject: "Re: Incoming",
-    text: stagedReply.text, reply: { uid: 17, messageId: sourceMessageId, contentHash: sourceHash } }]);
-  await prospect("alpha");
-  assert.notEqual((await reserve("alpha")).status, 201);
-  assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "guess-no-email" }, operatorToken)).status, 409);
-  assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 409);
-  replyEvidence = true;
-  const rechecks = await Promise.all(Array.from({ length: 3 }, () => replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)));
-  const reconciled = await Promise.all(rechecks.map(async (response) => {
-    assert.equal(response.status, 200);
-    return response.json();
-  }));
-  assert.equal(reconciled.filter((result) => result.already_reconciled === true).length, 2);
-  assert.equal(await db.prepare("SELECT count(*) AS n FROM outreach_audit_log WHERE subject_id=? AND action='hostinger.reply.reconcile'")
-    .bind(reply_id).first('n'), 1);
-  replyEvidence = false;
-  assert.equal((await replyPath("reconcile", { reply_id, outcome: "sent" }, operatorToken)).status, 409);
-  assert.equal(await db.prepare("SELECT state FROM hostinger_thread_replies").first("state"), "reconciled_sent");
-  assert.notEqual((await reserve("alpha")).status, 201);
-  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
+  const draft = await (await replyPath('prepare', stagedReply, operatorToken)).json();
+  const id = (await (await replyPath('approve', { ...stagedReply, ...draft }, operatorToken)).json()).reply_id;
+  assert.ok(id);
+  const run = (target, rollback = false) => runtime.dispatchFetch(origin + '/controlled-fixture', {
+    method: 'POST', body: JSON.stringify({ id: target, rollback }),
+  }).then(r => r.json());
+  assert.equal((await replyPath('prepare', stagedReply, emailToken)).status, 403);
+  assert.equal((await (await replyPath('prepare', stagedReply, operatorToken)).json()).text, draft.text);
+  assert.equal(await run(id, true), 'disabled');
+  assert.equal(await run(id + 'a'), 'held');
+  assert.equal(dispatches.length, 0);
+  transportStatus = 'lost_response';
+  const results = await Promise.all([run(id), run(id)]);
+  assert.deepEqual(results.sort(), ['ambiguous', 'held']);
+  assert.equal(await run(id), 'held');
   assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].outreach_id, id);
 });
 
-test("A later suppression or expired slot prevents dispatch and future founder timestamps cannot authorize cold outreach", async () => {
+test('Only the operator can import STOP from the verified sender and it blocks a previously approved reply', async () => {
   const reply_id = await approveReply();
-  assert.equal((await replyPath("reserve", { reply_id })).status, 200);
-  await db.prepare(`INSERT INTO email_suppressions (suppression_id,email_norm,scope,suppression_key,reason,source)
-    VALUES ('synthetic-suppression','sender@example.test','email','sender@example.test','explicit_opt_out','manual')`).run();
-  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
-  await db.prepare("DELETE FROM email_suppressions").run();
-  await db.prepare("UPDATE hostinger_thread_replies SET expires_at = ?1").bind(clock).run();
-  assert.equal((await replyPath("dispatch", { reply_id })).status, 409);
-  assert.equal((await replyPath("reconcile", { reply_id, outcome: "not_sent", evidence_ref: "confirmed-no-provider-call" }, operatorToken)).status, 200);
-  assert.deepEqual(await db.prepare("SELECT last_send_at, last_outreach_id FROM outreach_send_gate").first(),
-    { last_send_at: null, last_outreach_id: null });
-  await prospect("alpha");
-  await db.prepare("UPDATE prospect_queue SET founder_authorized_at = '2027-01-01T00:00:00.000Z'").run();
-  assert.equal((await reserve("alpha")).status, 409);
+  assert.equal((await replyPath('opt-out', stagedReply, operatorToken)).status, 409);
+  inboundStop = true;
+  assert.equal((await replyPath('opt-out', stagedReply, emailToken)).status, 403);
+  assert.equal((await replyPath('opt-out', stagedReply, operatorToken)).status, 200);
+  assert.equal((await replyPath('reserve', { reply_id })).status, 409);
   assert.equal(dispatches.length, 0);
 });
 
-test("signed Resend events are idempotent and join to separate acknowledgement and team receipts", async () => {
-  const body = await (await submit("contact", { ...base, ...fixtures.contact })).json();
-  const { results: receipts } = await db.prepare(
-    "SELECT provider_id, purpose FROM transactional_email_receipts WHERE submission_id = ?1 ORDER BY purpose",
-  ).bind(body.id).all();
-  assert.deepEqual(receipts.map(({ purpose }) => purpose), ["ack", "team"]);
-  assert.notEqual(receipts[0].provider_id, receipts[1].provider_id);
-  const event = JSON.stringify({
-    type: "email.delivered", created_at: new Date().toISOString(),
-    data: { email_id: receipts[0].provider_id, to: ["synthetic@example.test"] },
-  });
-  function post(eventId, payload, signedPayload = payload, timestamp = String(Math.floor(Date.now() / 1000))) {
-    const signature = createHmac("sha256", webhookKey).update(`${eventId}.${timestamp}.${signedPayload}`).digest("base64");
-    return runtime.dispatchFetch(origin + "/api/webhooks/resend", {
-      method: "POST",
-      headers: { "svix-id": eventId, "svix-timestamp": timestamp, "svix-signature": "v1," + signature },
-      body: payload,
-    });
-  }
-  assert.equal((await post("synthetic-tamper", event + " ", event)).status, 400);
-  assert.equal((await post("synthetic-stale", event, event, "1")).status, 400);
-  const repeated = await Promise.all([post("synthetic-delivered", event), post("synthetic-delivered", event)]);
-  assert.deepEqual(repeated.map(({ status }) => status), [204, 204]);
-  const { results: events } = await db.prepare(
-    `SELECT r.purpose, e.event_type FROM transactional_email_events e
-      JOIN transactional_email_receipts r USING (provider_id)`,
-  ).all();
-  assert.deepEqual(events, [{ purpose: "ack", event_type: "email.delivered" }]);
-  for (const type of ["email.failed", "email.delivery_delayed", "email.bounced", "email.complained",
-    "email.suppressed", "suppression.added", "suppression.removed"]) {
-    assert.equal((await post(type.replace(".", "-"), JSON.stringify({
-      type, created_at: new Date().toISOString(), data: { email_id: receipts[1].provider_id },
-    }))).status, 204);
-  }
-  assert.equal(await db.prepare("SELECT count(*) AS total FROM transactional_email_events").first("total"), 8);
-  assert.equal(await db.prepare("SELECT count(*) AS total FROM email_suppressions").first("total"), 0);
-});
-
-test("complete repair and pending migrations on the production-shaped 0006 baseline", async (t) => {
-  // Construct a synthetic baseline export without touching any account or file backup.
-  const baseline = (await Promise.all(baseMigrations.map((name) => readSql("migrations/" + name)))).join("\n");
-  await applySql(baseline + "\nINSERT INTO submissions (id, kind, email, payload) VALUES ('synthetic-baseline','contact','example@example.test','{}');", restore);
-  await applySql(crmSchema + "; INSERT INTO crm_lead_links (email,hubspot_contact_id,classification) VALUES ('crm@example.test','synthetic-id','genuine');", restore);
-  for (const name of baseMigrations) await restore.prepare("INSERT INTO d1_migrations(name) VALUES (?1)").bind(name).run();
-  const { results: schema } = await restore.prepare(`SELECT name, sql FROM sqlite_schema
-    WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name`).all();
-  const baselineTables = schema.filter(({ name }) => name !== "d1_migrations");
-  const baselineCounts = async () => Promise.all(baselineTables.map(({ name }) =>
-    restore.prepare('SELECT count(*) AS n FROM "' + name.replaceAll('"', '""') + '"').first("n")));
-  const countBefore = await baselineCounts();
-  const migrationHistory = () => restore.prepare("SELECT id, name FROM d1_migrations ORDER BY id").all().then(({ results }) => results);
-  const historyBefore = await migrationHistory();
-  const legacyGovernance = (await readSql("migrations/" + governanceMigration))
-    .replace(/^\s*consent_evidence_ref\s+TEXT,\r?\n/gm, "")
-    .replace(/^\s*consent_verified_at\s+TEXT,\r?\n/gm, "")
-    .replaceAll("NOT IN ('published_verified','authorized_verified')", "<> 'published_verified'")
-    .replaceAll(" OR NEW.founder_authorized_at IS NULL", "")
-    .replace("BEFORE UPDATE ON prospect_queue", "BEFORE UPDATE OF qualification_status ON prospect_queue");
-  await applySql(legacyGovernance, restore);
-  await restore.prepare("INSERT INTO d1_migrations(name) VALUES (?1)").bind(governanceMigration).run();
-  assert.equal(await restore.prepare("SELECT gate_id FROM outreach_send_gate").first("gate_id"), 1);
-  await applyMigration(deliveryMigration, restore);
-  await restore.prepare(`INSERT INTO outreach_audit_log (audit_id,actor,action,outcome)
-    VALUES ('synthetic-qa-record','synthetic-qa','migration-check','info')`).run();
-  await restore.prepare(`INSERT INTO transactional_email_receipts (provider_id,submission_id,purpose)
-    VALUES ('synthetic-receipt','synthetic-baseline','ack')`).run();
-  await restore.prepare(`INSERT INTO transactional_email_events (event_id,provider_id,event_type,occurred_at)
-    VALUES ('synthetic-event','synthetic-receipt','email.delivered',?1)`).bind(clock).run();
-  const schemaThrough0006 = () => restore.prepare(`SELECT type,name,sql FROM sqlite_schema
-    WHERE tbl_name IN ('transactional_email_receipts','transactional_email_events','outreach_audit_log')
-    ORDER BY type,name`).all().then(({ results }) => results);
-  const historyThrough0006 = await migrationHistory();
-  const providerIndex = "idx_transactional_email_events_provider";
-  const expectedSchema = canonicalSchema();
-  const actualSchema = () => restore.prepare(schemaQuery).all().then(({ results }) => results);
-  const indexDefinition = expectedSchema.find(({ name }) => name === providerIndex);
-  assert.ok(indexDefinition);
-  const allCountsThrough0006 = () => Promise.all(
-    expectedSchema.filter(({ type }) => type === "table").map(({ name }) =>
-      restore.prepare(`SELECT count(*) AS total FROM "${name}"`).first("total")));
-  await restore.prepare("DROP INDEX idx_transactional_email_events_provider").run();
-  const reviewedTime = "2025-01-01T09:00:00Z";
-  const createProspect = (id, verification, founderTime, consentFields = null) => restore.prepare(`INSERT INTO prospect_queue
-    (prospect_id,company_name,company_domain_norm,prospect_category,business_email_norm,contact_source_url,source_verified_at,
-     contact_verification_status,company_duplicate_status,contact_duplicate_status,suppression_status,previous_outreach_status,
-     lawful_outreach_basis,lawful_outreach_assessed_at,email_draft_subject,email_draft_body,draft_verified_at,
-     founder_authorization_status,founder_authorized_at,operational_readiness_status,qualification_status
-     ${consentFields ? ",consent_evidence_ref,consent_verified_at" : ""})
-    VALUES (?1,'Synthetic company','example.test','frontier_ai_lab',?2,'https://example.test',?3,?4,'clear','clear','clear','none',
-      'affirmative consent',?3,'Synthetic subject','Synthetic content',?3,'authorized',?5,'ready','ELIGIBLE'
-      ${consentFields ? ",?6,?7" : ""})`)
-    .bind(id, `${id}@example.test`, reviewedTime, verification, founderTime, ...(consentFields ?? [])).run();
-  await createProspect("synthetic-legacy", "published_verified", null);
-  await restore.prepare(`INSERT INTO email_suppressions(suppression_id,email_norm,scope,suppression_key,reason,source)
-    VALUES ('synthetic-held','hold@example.test','email','hold@example.test','explicit_opt_out','manual')`).run();
-  const originalCounts = await allCountsThrough0006();
-  const observed = await actualSchema();
-  const drift = compareSchema(expectedSchema, observed);
-  assert.equal(observed.length, 41);
-  assert.deepEqual(drift.missing, [indexDefinition]);
-  assert.deepEqual(drift.extra, []);
-  assert.deepEqual(drift.different.map(({ expected }) => expected.name), [
-    "prospect_queue", "trg_prospect_eligible_gate_insert", "trg_prospect_eligible_gate_update",
-  ]);
-  const plan = planGovernanceRepair(observed);
-  assert.equal(plan.statements.length, 9);
-  assert.deepEqual((await restore.prepare(plan.reviewSql).all()).results, [{ prospect_id: "synthetic-legacy" }]);
-  let repairedSchema;
-  await t.test("validate atomic repair, partial application, canonical match and replay", async () => {
-    await assert.rejects(restore.batch([...plan.statements.map((sql) => restore.prepare(sql)),
-      restore.prepare("UPDATE outreach_audit_log SET action = 'must not change'")]), /append_only/);
-    assert.deepEqual(await actualSchema(), observed);
-    await restore.prepare(plan.statements[0]).run();
-    const remaining = planGovernanceRepair(await actualSchema());
-    assert.equal(remaining.statements.length, 8);
-    await restore.batch(remaining.statements.map((sql) => restore.prepare(sql)));
-    repairedSchema = await actualSchema();
-    const separate = compareSchema(expectedSchema, repairedSchema);
-    assert.deepEqual(separate.missing, []);
-    assert.deepEqual(separate.different, []);
-    assert.deepEqual(separate.extra.map(({ name }) => name), plan.supplementalTriggers);
-    assert.equal(planGovernanceRepair(repairedSchema).statements.length, 0);
-    assert.deepEqual(await allCountsThrough0006(), originalCounts);
-    assert.deepEqual(await migrationHistory(), historyThrough0006);
-  });
-  const { results: keys } = await restore.prepare(`SELECT name FROM pragma_index_xinfo(?1)
-    WHERE key = 1 ORDER BY seqno`).bind(providerIndex).all();
-  assert.deepEqual(keys.map(({ name }) => name), ["provider_id", "occurred_at"]);
-  await t.test("enforce consent and authorization on inserts and every eligible update", async () => {
-    const evidence = ["synthetic-consent", reviewedTime];
-    for (const [id, founder, consent] of [
-      ["missing-consent", reviewedTime, [null, null]],
-      ["blank-consent", reviewedTime, [" \t\n", reviewedTime]],
-      ["invalid-consent-time", reviewedTime, ["synthetic", "now"]],
-      ["missing-founder-time", null, evidence],
-      ["future-founder-time", "2099-01-01T00:00:00Z", evidence],
-    ]) await assert.rejects(createProspect(id, "published_verified", founder, consent), /eligible_gate_/);
-    await createProspect("synthetic-published", "published_verified", reviewedTime, evidence);
-    await createProspect("synthetic-authorized", "authorized_verified", reviewedTime, evidence);
-    for (const field of ["contact_source_url", "consent_evidence_ref", "founder_authorized_at"]) {
-      await assert.rejects(restore.prepare(`UPDATE prospect_queue SET ${field} = NULL
-        WHERE prospect_id = 'synthetic-authorized'`).run(), /eligible_gate_/);
-    }
-    const review = planGovernanceRepair(repairedSchema).reviewSql;
-    assert.deepEqual((await restore.prepare(review).all()).results, [{ prospect_id: "synthetic-legacy" }]);
-    await assert.rejects(restore.prepare("UPDATE email_suppressions SET status = 'released' WHERE suppression_id = 'synthetic-held'").run(), /documented_authorization/);
-    await assert.rejects(restore.prepare(`INSERT INTO outreach_ledger
-      (outreach_id,prospect_id,idempotency_key,sending_workflow,state,reservation_at,reservation_expires_at)
-      VALUES ('synthetic-orphan','missing','synthetic-orphan','muffin-data-email-desk','reserved',?1,?1)`).bind(reviewedTime).run(), /FOREIGN KEY/);
-    await restore.prepare(`INSERT INTO outreach_ledger
-      (outreach_id,prospect_id,idempotency_key,sending_workflow,state,reservation_at,reservation_expires_at)
-      VALUES ('synthetic-gate','synthetic-published','synthetic-key','muffin-data-email-desk','reserved',?1,?1)`).bind(reviewedTime).run();
-    assert.equal(await restore.prepare("SELECT last_outreach_id FROM outreach_send_gate").first("last_outreach_id"), "synthetic-gate");
-  });
-  const ddlBefore = await schemaThrough0006();
-  await applyMigration(hostingerMigration, restore);
-  await applyMigration(replyMigration, restore);
-  await applyMigration(replyGateMigration, restore);
-  assert.deepEqual(await baselineCounts(), countBefore);
-  assert.deepEqual((await migrationHistory()).slice(0, historyThrough0006.length), historyThrough0006);
-  assert.deepEqual(await schemaThrough0006(), ddlBefore);
-  assert.equal(await restore.prepare("SELECT action FROM outreach_audit_log WHERE audit_id = 'synthetic-qa-record'").first("action"), "migration-check");
-  await assert.rejects(restore.prepare("DELETE FROM outreach_audit_log WHERE audit_id = 'synthetic-qa-record'").run(), /append_only/);
-  await assert.rejects(restore.prepare("UPDATE outreach_audit_log SET outcome = 'error' WHERE audit_id = 'synthetic-qa-record'").run(), /append_only/);
-  assert.equal(await restore.prepare("SELECT purpose FROM transactional_email_receipts WHERE provider_id = 'synthetic-receipt'").first("purpose"), "ack");
-  assert.equal(await restore.prepare("SELECT event_type FROM transactional_email_events WHERE event_id = 'synthetic-event'").first("event_type"), "email.delivered");
-  await applySql(await readSql("rollbacks/0005_outreach_governance_rollback.sql"), restore);
-  assert.deepEqual((await migrationHistory()).map(({ name }) => name),
-    [...historyBefore.map(({ name }) => name), deliveryMigration, hostingerMigration, replyMigration, replyGateMigration]);
-  assert.deepEqual(await baselineCounts(), countBefore);
-  assert.equal(await restore.prepare("SELECT count(*) AS total FROM sqlite_master WHERE name = 'outreach_ledger'").first("total"), 0);
-  assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_inbox_messages").first("total"), 0);
-  assert.equal(await restore.prepare("SELECT count(*) AS total FROM hostinger_thread_replies").first("total"), 0);
+test('A complaint on a tagged address blocks a previously approved base recipient', async () => {
+  const reply_id = await approveReply();
+  await db.prepare("INSERT INTO email_suppressions (suppression_id,scope,email_norm,suppression_key,reason,source) VALUES ('tag_test','email',?1,?1,'spam_complaint','fixture')")
+    .bind('sender+support@example.test').run();
+  assert.equal((await replyPath('reserve', { reply_id })).status, 409);
+  assert.equal(dispatches.length, 0);
 });

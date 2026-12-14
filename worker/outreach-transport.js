@@ -1,4 +1,5 @@
-import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, readInboundThread, validCommercialMessage, validContentHash } from "./hostinger-mail.js";
+import { controlledDraft } from './meeting-template.js';
+import { commercialSender, createMailClient, findSentReceipt, hostingerDispatch, mailboxWindowOpen, readInboundThread, validCommercialMessage, validContentHash } from "./hostinger-mail.js";
 import { bearerMatches, readBoundedJson, sha256 } from "./mail-http.js";
 import { matchesWrittenSend, writtenReplyOnce, WRITTEN_REVIEW_PREFIX } from './written-reply-once.js';
 
@@ -15,20 +16,25 @@ export function createTransport(requestApi = fetch) {
           typeof testRecipient === "string" && testRecipient !== "" && validContentHash(testDigest);
         const readEnabled = sendingEnabled || testEnabled || written || env.OUTREACH_ADAPTER_READ_ENABLED === "true";
       if (url.origin !== "https://outreach-transport.internal" || request.method !== "POST" ||
-          !["/send", "/inbox", "/inbox-content", "/sent-evidence"].includes(url.pathname) ||
+          !["/send", "/send-window", "/inbox", "/inbox-content", "/sent-evidence"].includes(url.pathname) ||
           env.OUTREACH_ADAPTER_ENV !== "production" ||
             !(url.pathname === "/send" ? sendingEnabled || testEnabled || written : readEnabled)) return new Response(null, { status: 404 });
       if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return new Response(null, { status: 401 });
       const client = createMailClient(env, requestApi);
       if (!client) return new Response(null, { status: 503 });
+      const result = (value) => Response.json(value, { headers: { "cache-control": "no-store" } });
       let input;
       try {
+        if (url.pathname === "/send-window") {
+          await client.verifyMailbox();
+          return result({ open: await mailboxWindowOpen(client) });
+        }
         input = (await readBoundedJson(request.body)).parse();
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error();
       } catch {
         return new Response(null, { status: 400 });
       }
-      const result = (value) => Response.json(value, { headers: { "cache-control": "no-store" } });
+
       try {
         if (url.pathname === "/send") {
           if (!validCommercialMessage(input) || input.to !== input.to.toLowerCase()) {
@@ -82,4 +88,46 @@ export function createTransport(requestApi = fetch) {
   };
 }
 
-export default createTransport();
+// The deployed entrypoint never forwards a send to the legacy Hostinger adapter.
+export function exclusiveTransport(requestApi = fetch) {
+  const reader = createTransport(requestApi);
+  return { async fetch(request, env) {
+    const url = new URL(request.url);
+    const reject = status => new Response(null, { status });
+    if (url.pathname !== '/send') {
+      if (!['/send-window','/inbox','/inbox-content','/sent-evidence'].includes(url.pathname)) return reject(404);
+      if (url.pathname === '/send-window' && (!env.EXCLUSIVE_OUTBOUND?.submitExclusive ||
+          !env.REPLY_AUTHORITY?.authorizeReply || env.OUTREACH_ADAPTER_ENABLED !== 'true')) return reject(404);
+      return reader.fetch(request, env);
+    }
+    if (url.origin !== 'https://outreach-transport.internal' || request.method !== 'POST' ||
+        env.OUTREACH_ADAPTER_ENV !== 'production' || env.OUTREACH_ADAPTER_ENABLED !== 'true' ||
+        env.WRITTEN_REPLY_ONCE_TARGET || env.OUTREACH_ADAPTER_TEST_RECIPIENT ||
+        !env.EXCLUSIVE_OUTBOUND?.submitExclusive || !env.REPLY_AUTHORITY?.authorizeReply) return reject(404);
+    if (!bearerMatches(request, env.OUTREACH_TRANSPORT_KEY)) return reject(401);
+    try {
+      const input = (await readBoundedJson(request.body)).parse();
+      if (!validCommercialMessage(input) || !input.reply || input.reply.uid === 54 ||
+          !/^reply_[a-z0-9]{16,48}$/.test(input.outreach_id) || input.to !== input.to.toLowerCase() ||
+          !controlledDraft(input.subject, input.text, new Date().toISOString())) return reject(400);
+      const client = createMailClient(env, requestApi);
+      if (!client) return reject(503);
+      client.send = async payload => {
+        const key = env.OUTREACH_TRANSPORT_KEY;
+        if (await env.REPLY_AUTHORITY.authorizeReply(key, input) !== true) throw Error('held');
+        // Require an atomic provider-side claim, common to every submission channel.
+        const sender = commercialSender;
+        const thread = input.reply.messageId;
+        const reference = input.outreach_id;
+        const digest = await sha256(JSON.stringify([sender, reference, thread, payload]));
+        const receipt = await env.EXCLUSIVE_OUTBOUND.submitExclusive({ sender, reference, thread, payload });
+        if (receipt?.accepted !== true || receipt.reference !== reference ||
+            receipt.digest !== digest) throw Error('held');
+        return new Response(null, { status: 204 });
+      };
+      return Response.json(await hostingerDispatch(client, input), { headers: { 'cache-control': 'no-store' } });
+    } catch { return reject(503); }
+  }};
+}
+
+export default exclusiveTransport();

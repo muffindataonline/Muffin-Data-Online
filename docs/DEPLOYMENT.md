@@ -35,6 +35,46 @@ feature/* ──PR──▶ develop ──push──▶ [Development]  test · b
 - **Traceability.** Every environment serves `/release.json` (commit, tree, build run). Every Worker version is
   tagged `rel-<tree>`.
 
+### Verified release evidence (2026-12-11)
+
+The following facts are reconciled from GitHub branch tips, merged PR records, Actions runs, and independently
+downloaded artifacts. They supersede any earlier abbreviated checksum or inferred deployment report.
+
+| Item | Verified value |
+|---|---|
+| PR #33 merge commit | `b04da66cbe245c7ced3b74d0c5a63d2487ab74be` |
+| PR #34 merge commit | `b84ebad6a9b186b8b1ffaf2430db5a7e73b0d74a` |
+| PR #35 merge commit | `e049ba3471b44c11a35c067caf5e676e4173cd2b` |
+| Development tip | `b84ebad6a9b186b8b1ffaf2430db5a7e73b0d74a` |
+| Staging tip | `e049ba3471b44c11a35c067caf5e676e4173cd2b` |
+| Main tip | `f6fb2f20ed1284c859d7cf4a09f50533f17bc4df` |
+| Combined git tree | `4025fe95fd84e202e00280a7ff42e07311badbfb` |
+| Development run | [48786499792](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/48786499792) |
+| Development build job | [149988123551](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/48786499792/job/149988123551) |
+| Development deploy job | [149988533896](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/48786499792/job/149988533896) |
+| Development Worker version | `1f53ce75-e278-4f9b-8b80-063ae41605fc` |
+| Development release artifact ZIP | `release-4025fe95fd84e202e00280a7ff42e07311badbfb`, artifact ID `16522567852`, 1,869,495 bytes; GitHub digest `sha256:ff37970504bfcb658df8669fec3a4d7068752794951b4838bcb92c5da0ca4bfd` |
+| Inner release archive | `muffinjobs-release.tar.gz`, 1,875,045 bytes; SHA-256 `99bc4898abf1da92ed9b4868c1acd4e49956cd77602cc69b9d0126c6c5d34780` |
+| Development deployment marker ZIP | `deployed-development-4025fe95fd84e202e00280a7ff42e07311badbfb`, artifact ID `16523551702`, 406 bytes |
+| Staging run | [48787259641](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/48787259641) |
+| Staging resolve job | [149990733240](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/48787259641/job/149990733240) |
+| Staging deploy job | [149990811820](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/48787259641/job/149990811820) |
+| Staging readiness job | [149991359488](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/48787259641/job/149991359488) |
+| Staging deployment marker ZIP | `deployed-staging-4025fe95fd84e202e00280a7ff42e07311badbfb`, artifact ID `16524352743`, 475 bytes; GitHub digest `sha256:d7714cd694c7a902f7d163869cecf06d3d82cb88e91863e54431fc0fd017b588` |
+| Staging Worker version | `6ef261d7-4993-40e5-bb59-161be43bbd10` |
+| Staging scheduler version | `8dcf68b6-f029-445c-b086-cb348e84fd7e` |
+
+The release filename is `muffinjobs-release.tar.gz`. Its full SHA-256 was independently recomputed from the
+downloaded development artifact and matched both the development marker and the staging verification. The
+GitHub artifact digest above covers the enclosing Actions artifact ZIP, not the inner release tarball:
+
+`99bc4898abf1da92ed9b4868c1acd4e49956cd77602cc69b9d0126c6c5d34780`
+
+Source commit: `b84ebad6a9b186b8b1ffaf2430db5a7e73b0d74a`. Source artifact: development run
+`48786499792`, artifact `16522567852`. Staging run `48787259641` downloaded the release artifact by run ID,
+verified the same checksum, and deployed it with the staging marker above.
+
+
 ### What changed in the code
 - `worker/index.js`: an environment wrapper around the existing Worker. Production (no `APP_ENV`) runs the
   original code path unchanged. This was verified by replaying 15 production requests (redirects, retired URLs,
