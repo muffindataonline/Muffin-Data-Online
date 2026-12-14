@@ -18,10 +18,13 @@ function key(a){
 // Retry only idempotent mailbox reads. Honor rate limits and never replay a write.
 export function monitoredReads(transport,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
   return async(url,options)=>{
-    const parsedUrl=new URL(url);
-    const safeSearch=options.method==='POST'&&parsedUrl.pathname.endsWith('/messages/search')&&
-      parsedUrl.searchParams.get('page')!==null&&parsedUrl.searchParams.get('perPage')==='100'&&
-      parsedUrl.searchParams.get('sort')==='-uid'&&JSON.parse(options.body||'{}').uid==='1:53,55:*';
+    let safeSearch=false;
+    if(options.method==='POST'){
+      const parsedUrl=new URL(url);
+      safeSearch=parsedUrl.pathname.endsWith('/messages/search')&&parsedUrl.searchParams.get('page')!==null&&
+        parsedUrl.searchParams.get('perPage')==='100'&&parsedUrl.searchParams.get('sort')==='-uid'&&
+        JSON.parse(options.body||'{}').uid==='1:53,55:*';
+    }
     valid((options.method==='GET'||safeSearch)&&options.redirect==='error');
     for(let attempt=0;attempt<3;attempt++){
       let res,delay=100*(2**attempt);
@@ -58,8 +61,8 @@ export async function poll(env,slot,transport=fetch){
   const client=mailClient(env.MAILBOX_ID,env.MAIL_TOKEN,monitoredReads(transport));
   let headers,index;
   await readSnapshot(client,env.MAILBOX_ID,(items,inspect)=>{headers=items;index=inspect});
-  const closed=headers.find(m=>m.path==='INBOX'&&m.uid===54);
-  valid(closed && hash(closed.messageId)===env.CLOSED_ID_HASH && key(closed.from) && subject(closed.subject));
+  valid(!headers.some(m=>m.path==='INBOX'&&m.uid===54));
+  valid(!headers.some(m=>hash(m.messageId)===env.CLOSED_ID_HASH||hash(m.inReplyTo||'')===env.CLOSED_ID_HASH));
   const byId=new Map(headers.map(m=>[m.messageId,m]));
   let held=0, processed=0, inspected=0;
   const inbox=headers.filter(m=>m.path==='INBOX').sort((a,b)=>b.uid-a.uid);
