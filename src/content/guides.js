@@ -14,7 +14,7 @@ export const GUIDES = [
   // ───────────────────────────── AI data licensing ─────────────────────────────
   {
     path: "/sell-data-to-ai-companies",
-    updated: "2026-12-03",
+    updated: "2026-12-13",
     crumb: "Sell data to AI companies",
     metaTitle: "Sell Company Data to AI Companies | Muffin Data",
     metaDescription: "Sell or license your company's operational data for AI training: how it works, what AI developers look for, the legal checks, and how to start.",
@@ -62,8 +62,26 @@ export const GUIDES = [
           "Specialist documentation in a defined domain or language",
         ],
         cols: 2,
+        cards: [
+          {
+            t: "Operational business data",
+            d: "Describe which systems hold your company’s records and how they connect. A CRM export linked to support tickets and billing workflow events can show how a request moved from intake to resolution. Include approximate record counts and dates in your description.",
+          },
+          {
+            t: "Financial and accounting workflows",
+            d: "Describe company-owned workflows such as invoice approvals, expense categorisation and reconciliation, including the steps and outcomes they capture. Leave customer financial records and personal information out of your enquiry.",
+          },
+          {
+            t: "Commercial CAD and CAM files",
+            d: "If you are considering licensing original engineering designs, note the native file formats, revision history and who owns the drawings and any embedded components. Check customer and supplier agreements for restrictions before including any files in a proposed dataset.",
+          },
+          {
+            t: "Records from a business winding down",
+            d: "List which operational records are still accessible, the years covered and who has authority to decide what can be shared. Start with an inventory of the records and any known retention requirements.",
+          },
+        ],
         note: "These are categories we assess, not a list of datasets already approved for purchase or licensing.",
-        links: [["What data we buy", "/what-data-we-buy"], ["Industries", "/industries"]],
+        links: [["What data we buy", "/what-data-we-buy"], ["Industries", "/industries"], ["Selling data when closing a business", "/insights/selling-data-when-closing-a-business"]],
       },
       {
         eyebrow: "Not every dataset fits",

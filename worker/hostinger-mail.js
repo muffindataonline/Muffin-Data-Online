@@ -187,7 +187,8 @@ export async function findSentReceipt(client, reference, recipient, thread,
     throw new Error("invalid_reconciliation_request");
   }
   const written = reference.startsWith(WRITTEN_REVIEW_PREFIX);
-  if (written && !validMessageId(thread?.messageId)) return null;
+  const controlled = /^reply_[a-z0-9]{16,48}$/.test(reference);
+  if ((written || controlled) && !validMessageId(thread?.messageId)) return null;
   await client.verifyMailbox();
   const filter = written ? { header: 'In-Reply-To:' + thread.messageId } : { body: marker(reference) };
   let sent = await client.sentSearch(filter);
@@ -209,5 +210,13 @@ export async function findSentReceipt(client, reference, recipient, thread,
   if (typeof text !== "string" || (!written && text.trimEnd().split(/\r?\n/).at(-1) !== marker(reference))) return null;
   if (thread && text.replace(/\r\n/g, "\n").trimEnd() !==
       (written ? thread.text.trimEnd() : sentBody(thread.text, reference)).replace(/\r\n/g, "\n")) return null;
+  if (controlled) {
+    // A manual reply may have no marker. Require both searches to identify one and the same copy.
+    const replies = await client.sentSearch({ header: 'In-Reply-To:' + thread.messageId });
+    if (!Array.isArray(replies?.data) || replies.pagination?.total !== 1 || replies.data.length !== 1) return null;
+    const copy = replies.data[0];
+    if (copy?.path !== row.path || copy.uid !== row.uid || copy.messageId !== row.messageId ||
+        copy.inReplyTo !== thread.messageId) return null;
+  }
   return sha256(row.messageId);
 }

@@ -1,0 +1,142 @@
+name: Isolated HubSpot diagnostic staging
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [develop]
+    paths: [.github/workflows/isolated-hubspot-staging.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolated-hubspot-staging
+  cancel-in-progress: false
+
+env:
+  TREE: f676fa8262b7d311e9324d85595483d327e7ceeb
+  COMMIT: 6d4c273a1c4b4fb12d62b01fc3fc7fd33a14fd7f
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/isolated-hubspot-staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 6d4c273a1c4b4fb12d62b01fc3fc7fd33a14fd7f
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Require the exact reviewed source tree
+        run: test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+      - run: npm ci
+      - run: npm run check:envs
+      - run: npm run test:outreach
+      - run: npm run test:workers
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:release
+      - name: Package the pinned release
+        id: package
+        env:
+          REF: main
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/ci/package-release.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ env.TREE }}
+          path: .release/out/
+          if-no-files-found: error
+
+  stage:
+    if: github.event.pull_request.draft == false
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: diagnostic-staging
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 6d4c273a1c4b4fb12d62b01fc3fc7fd33a14fd7f
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ env.TREE }}
+          path: .artifact
+      - name: Verify the exact archive and production kill switches
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          test -n "$EXPECTED_SHA256"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          bash scripts/ci/verify-release.sh .artifact
+          test "$(jq -r .commit .artifact/release-manifest.json)" = "$COMMIT"
+          node <<'NODE'
+          const fs = require('node:fs');
+          const source = fs.readFileSync('wrangler.jsonc', 'utf8');
+          const { vars } = JSON.parse(source.replace(/^\s*\/\/.*$/gm, ''));
+          if (vars.OUTREACH_SENDING_ENABLED !== 'false' ||
+              vars.PRIVATE_DISPATCH_ENABLED !== 'false' ||
+              vars.PRIVATE_DISPATCH_MODE !== 'disabled') process.exit(1);
+          NODE
+      - name: Deploy the same bundle to the private isolated Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.DIAGNOSTIC_STAGING_CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.DIAGNOSTIC_STAGING_CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          cat > wrangler.diagnostic-staging.json <<'JSON'
+          {
+            "name": "muffin-data-diagnostic-staging",
+            "main": ".release/worker/index.js",
+            "compatibility_date": "2025-09-01",
+            "compatibility_flags": ["nodejs_compat"],
+            "workers_dev": false,
+            "preview_urls": false,
+            "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
+            "vars": {
+              "APP_ENV": "staging",
+              "OUTREACH_SENDING_ENABLED": "false",
+              "PRIVATE_DISPATCH_ENABLED": "false",
+              "PRIVATE_DISPATCH_MODE": "disabled",
+              "OUTREACH_GOVERNANCE_ENABLED": "false",
+              "HOSTINGER_INBOUND_ENABLED": "false",
+              "RESEND_DELIVERY_TRACKING_ENABLED": "false"
+            }
+          }
+          JSON
+          config=wrangler.diagnostic-staging.json
+          log="$(mktemp)"
+          npx --no-install wrangler deploy --config "$config" --no-bundle \
+            --message "isolated diagnostic tree $TREE sha256 $EXPECTED_SHA256" | tee "$log"
+          version="$(sed -nE 's/.*Current Version ID: ([0-9a-f-]{36}).*/\1/p' "$log" | tail -1)"
+          test -n "$version"
+          npx --no-install wrangler deployments status --config "$config" --json |
+            jq -e --arg version "$version" '.versions | length == 1 and .[0].version_id == $version and .[0].percentage == 100' > /dev/null
+          mkdir -p .diagnostic-staging-record
+          jq --arg version "$version" --arg run "$GITHUB_RUN_ID" \
+            '. + {environment:"staging", staging_lane:"isolated-hubspot", worker:"muffin-data-diagnostic-staging", worker_version:$version, staging_run_id:$run}' \
+            .artifact/release-manifest.json > .diagnostic-staging-record/deployment.json
+          echo "Isolated staging deployed `$version` with archive SHA-256 `$EXPECTED_SHA256`." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: deployed-staging-${{ env.TREE }}
+          path: .diagnostic-staging-record/deployment.json
+          if-no-files-found: error

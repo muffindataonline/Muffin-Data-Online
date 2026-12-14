@@ -102,3 +102,26 @@ describe("governance Worker wiring", () => {
     expect(db.prepare("SELECT * FROM submissions").first()).toEqual(row);
   });
 });
+
+describe("transactional forms with commercial dispatch disabled", () => {
+  for (const [kind, values] of Object.entries(fixtures)) {
+    it("stores " + kind + " and sends only team and acknowledgement requests", async () => {
+      network.mockImplementation(async () => Response.json({id: crypto.randomUUID()}));
+      const env = { DB: db, APP_ENV: "production", RESEND_API_KEY: "synthetic-test-value",
+        MAIL_FROM: "sender@example.test", MAIL_TO: "team@example.test",
+        PRIVATE_DISPATCH_ENABLED: "false", OUTREACH_SENDING_ENABLED: "false" };
+      const res = await worker.fetch(request("/api/submissions/" + kind, "www.muffindata.online",
+        { ...base, ...values }), env);
+      expect(res.status).toBe(201);
+      expect((await res.json()).emailed).toBe(true);
+      expect(db.prepare("SELECT kind, email_notified FROM submissions").first()).toEqual({kind, email_notified: 1});
+      expect(network).toHaveBeenCalledTimes(2);
+      const recipients = network.mock.calls.map(([url, init]) => {
+        expect(url).toBe("https://api.resend.com/emails");
+        expect(init.method).toBe("POST");
+        return JSON.parse(init.body).to;
+      });
+      expect(recipients).toEqual(expect.arrayContaining([[env.MAIL_TO], [base.email]]));
+    });
+  }
+});
