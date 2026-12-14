@@ -156,6 +156,14 @@ test('rejects constraint or strict-table drift from canonical SQL',async()=>{
   mock2.data.objects.find(x=>x.name==='desk_operation').sql=
     mock2.data.objects.find(x=>x.name==='desk_operation').sql.replace(') STRICT',')');
   await assert.rejects(stagingConfig(env,mock2.request),/Unverified staging ledger/);
+  const caseDrift=fixture();
+  caseDrift.data.objects.find(x=>x.name==='desk_operation').sql=
+    caseDrift.data.objects.find(x=>x.name==='desk_operation').sql.replace("'approved'","'APPROVED'");
+  await assert.rejects(stagingConfig(env,caseDrift.request),/Unverified staging ledger/);
+  const literalWhitespaceDrift=fixture();
+  literalWhitespaceDrift.data.objects.find(x=>x.name==='desk_guard').sql=
+    literalWhitespaceDrift.data.objects.find(x=>x.name==='desk_guard').sql.replace('invalid transition','invalid  transition');
+  await assert.rejects(stagingConfig(env,literalWhitespaceDrift.request),/Unverified staging ledger/);
 });
 
 test('rejects missing, altered, or unexpected foreign keys',async()=>{
@@ -202,3 +210,4 @@ test('rejects trigger body drift, unverified bindings, and credential leakage',a
   assert.deepEqual(Object.keys(config.d1_databases[0]).sort(),['binding','database_id','database_name']);
   assert.equal(config.d1_databases[0].binding,'DESK_DB');
 });
+

@@ -66,8 +66,20 @@ export const deskSchemaContract = Object.freeze({
 });
 
 const deny = () => { throw new Error('Unverified staging ledger'); };
-const normSql = value => String(value || '').toLowerCase().replace(/\s+/g,' ').trim()
-  .replace(/\s*([(),=<>])\s*/g,'$1').replace(/;$/,'');
+// Normalize SQL formatting without normalizing string literals. SQLite compares
+// quoted values case-sensitively, so lowercasing the complete DDL could accept
+// a schema whose CHECK constraint has materially different behavior.
+const normSql = value => {
+  const literals = [];
+  const protectedSql = String(value || '').replace(/'(?:''|[^'])*'/g, literal => {
+    const marker = `\u0000${literals.length}\u0000`;
+    literals.push(literal);
+    return marker;
+  });
+  const normalized = protectedSql.toLowerCase().replace(/\s+/g,' ').trim()
+    .replace(/\s*([(),=<>])\s*/g,'$1').replace(/;$/,'');
+  return normalized.replace(/\u0000(\d+)\u0000/g, (_match, index) => literals[Number(index)]);
+};
 const normDefault = value => value === null || value === undefined ? null :
   normSql(value).replace(/^\((.*)\)$/,'$1');
 const asInt = value => Number(value);
@@ -180,3 +192,4 @@ export async function stagingConfig(env, request = fetch) {
     d1_databases:[{binding:'DESK_DB',database_name:ledger,database_id:id}]
   };
 }
+
