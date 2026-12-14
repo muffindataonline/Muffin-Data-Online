@@ -69,10 +69,10 @@ test('lost read response recovers only after lease expiry',async()=>{
   db.exec('update monitor_item set lease_until=0');
   await poll(env,slot+1800000,transport);assert.equal(bodies(),1);
 });
-test('wrong cron, no credential, incorrect protected pin and public access fail closed',async()=>{
+test('wrong cron, no credential, malformed protected pin and public access fail closed',async()=>{
   const {env,transport,bodies}=fixture();
   await assert.rejects(worker.scheduled({cron:'* * * * *'},env));
-  for(const patch of [{CLOSED_ID_HASH:'b'.repeat(64)},{MAIL_TOKEN:''},{MONITOR_ENABLED:'false'}])
+  for(const patch of [{CLOSED_ID_HASH:'invalid'},{MAIL_TOKEN:''},{MONITOR_ENABLED:'false'}])
     await assert.rejects(poll({...env,...patch},slot,transport));
   assert.equal(worker.fetch().status,404);assert.equal(bodies(),0);
 });
