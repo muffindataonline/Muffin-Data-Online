@@ -42,7 +42,9 @@ function fixture(){
       assert.equal(options.method,'POST');
       assert.deepEqual(JSON.parse(options.body),{uid:'1:53,55:*'});
       assert.equal(rows.some(m=>m.uid===54),false);
-      return Response.json({data:rows,pagination:{page:1,total:rows.length,totalPages:1,perPage:100}});
+      const path=decodeURIComponent(new URL(url).pathname.split('/').at(-3));
+      const data=rows.filter(m=>m.path===path);
+      return Response.json({data,pagination:{page:1,total:data.length,totalPages:Math.ceil(data.length/100),perPage:100}});
     }
     assert.notEqual(url,'https://api.mail.hostinger.com/api/v1/mailboxes/test/folders/INBOX/messages/54');
     assert.equal(options.method,'GET');
