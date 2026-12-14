@@ -86,11 +86,11 @@ test('calendar rejects personal organizer before network access and converts tim
   assert.match(meetingTime('2026-07-14T14:30:00+05:30','America/New_York').local,/05:00/);
   assert.throws(()=>meetingTime('2026-12-14T14:30:00','Asia/Kolkata'));
 });
-test('a relocated closed message or duplicated protected identity holds the entire snapshot',async()=>{
-  for(const move of [true,false]){
+test('provider returning protected UID 54 or duplicate identity holds the snapshot before body read',async()=>{
+  for(const violation of ['protected','duplicate']){
     const {env,rows,transport,bodies}=fixture();
-    if(move)rows[0].uid=100;
-    else rows[2].messageId=rows[0].messageId;
+    if(violation==='protected')rows[0].uid=54;
+    else rows[1].messageId=rows[0].messageId;
     await assert.rejects(poll(env,slot,transport));assert.equal(bodies(),0);
   }
 });
