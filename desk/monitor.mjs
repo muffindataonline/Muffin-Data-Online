@@ -62,7 +62,6 @@ export async function poll(env,slot,transport=fetch){
   let headers,index;
   await readSnapshot(client,env.MAILBOX_ID,(items,inspect)=>{headers=items;index=inspect});
   valid(!headers.some(m=>m.path==='INBOX'&&m.uid===54));
-  valid(!headers.some(m=>hash(m.messageId)===env.CLOSED_ID_HASH||hash(m.inReplyTo||'')===env.CLOSED_ID_HASH));
   const byId=new Map(headers.map(m=>[m.messageId,m]));
   let held=0, processed=0, inspected=0;
   const inbox=headers.filter(m=>m.path==='INBOX').sort((a,b)=>b.uid-a.uid);
@@ -72,11 +71,11 @@ export async function poll(env,slot,transport=fetch){
   const known=new Set(previous.results.map(row=>row.digest));
   for(const msg of inbox){
     const thread=index(msg.path,msg.uid);
-    if(thread.state!=='linked_only'||thread.nodes.some(n=>{
-      const h=byId.get(n.id);
-      return !key(h.from)||!subject(h.subject)||subject(h.subject)===subject(closed.subject)||
-        [h.from,...(h.to||[]),...(h.cc||[]),...(h.bcc||[]),...[h.replyTo].flat()].some(a=>key(a)===key(closed.from));
-    })||!/^<[^<>\s@]+@[^<>\s@]+>$/.test(msg.messageId)){held++;continue}
+    if(hash(msg.messageId)===env.CLOSED_ID_HASH||hash(msg.inReplyTo||'')===env.CLOSED_ID_HASH||
+      thread.state!=='linked_only'||thread.nodes.some(n=>{
+        const h=byId.get(n.id);
+        return !h||!key(h.from)||!subject(h.subject);
+      })||!/^<[^<>\\s@]+@[^<>\\s@]+>$/.test(msg.messageId)){held++;continue}
     if(processed>=4)break;
     const digest=hash(msg.messageId),lease=crypto.randomUUID();
     if(known.has(digest))continue;
