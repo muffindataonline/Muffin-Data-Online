@@ -25,7 +25,9 @@ async function call(message,overrides={},config={}){
     if(url.includes('/messages/search?')){
       assert.equal(opts.method,'POST');
       assert.deepEqual(JSON.parse(opts.body),{uid:'1:53,55:*'});
-      return Response.json({data:records,pagination:{page:1,perPage:100,totalPages:1,total:1}});
+      const path=decodeURIComponent(new URL(url).pathname.split('/').at(-3));
+      const data=records.filter(m=>m.path===path);
+      return Response.json({data,pagination:{page:1,perPage:100,totalPages:Math.ceil(data.length/100),total:data.length}});
     }
     assert.equal(opts.method,'GET');
     if(url.endsWith('/7/text'))return response({text:'fixture'});
