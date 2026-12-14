@@ -101,15 +101,15 @@ jobs:
               require(name not in original.values())
               print('Disposable resource', name, flush=True)
               uid = None
-          disputed = False
+              disputed = False
 
               def identity():
-              nonlocal disputed
+                  nonlocal disputed
                   require(uid is not None and uid not in expected)
                   check = api(base + '/' + uid)
                   if not isinstance(check, dict) or check.get('uuid') != uid or check.get('name') != name:
-                  disputed = True
-                  raise ValueError()
+                      disputed = True
+                      raise ValueError()
 
               def sql(statement, params):
                   results = api(base + '/' + uid + '/query', 'POST', {'sql': statement, 'params': params})
