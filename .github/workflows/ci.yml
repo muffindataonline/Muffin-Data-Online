@@ -4,7 +4,7 @@ name: CI
 
 on:
   push:
-    branches: [codex/exclusive-outbound]
+    branches: [codex/exclusive-outbound, codex/desk-management]
   pull_request:
     branches: [develop, staging, main]
 
@@ -65,6 +65,8 @@ jobs:
 
       - name: Validate packaged entrypoints without provider access
         run: node scripts/ci/isolated-reply.mjs
+      - name: Check the disabled delivery boundary and generate review evidence
+        run: node scripts/ci/desk-review.mjs
       - uses: actions/upload-artifact@v6
         if: github.event_name == 'push'
         with:
@@ -74,7 +76,7 @@ jobs:
           retention-days: 7
 
   isolated-reply:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/exclusive-outbound'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/codex/exclusive-outbound' || github.ref == 'refs/heads/codex/desk-management')
     needs: verify
     name: Isolated Email Desk staging (ephemeral workerd only)
     runs-on: ubuntu-latest

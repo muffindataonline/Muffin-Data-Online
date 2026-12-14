@@ -27,7 +27,7 @@ const decode = (value) => {
   return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (letter) => letter.charCodeAt(0));
 };
 
-async function authorize(request, env, fetchKeys) {
+export async function authorize(request, env, fetchKeys) {
   const assertion = request.headers.get("cf-access-jwt-assertion");
   const issuer = env.MAILBOX_ACCESS_ISSUER;
   if (!assertion || assertion.length > 8192 || !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer ?? "") ||
@@ -53,7 +53,7 @@ async function authorize(request, env, fetchKeys) {
     const jwk = keys.find((key) => key.kid === kid && key.kty === "RSA" && key.alg === "RS256");
     if (!jwk) return false;
     const key = await crypto.subtle.importKey("jwk", jwk, algorithms, false, ["verify"]);
-    return await crypto.subtle.verify(algorithms, key, decode(signature), new TextEncoder().encode(header + "." + payload));
+    return await crypto.subtle.verify(algorithms, key, decode(signature), new TextEncoder().encode(header + "." + payload)) ? claims : false;
   } catch {
     return false;
   }

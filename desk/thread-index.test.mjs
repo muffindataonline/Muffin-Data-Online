@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {indexSnapshot} from './thread-index.mjs';
+const totals=new Map(['INBOX','INBOX.Sent','INBOX.Trash','INBOX.Junk','INBOX.Drafts','INBOX.Sellers','INBOX.Frontier Labs','INBOX.Client Communication'].map((x,i)=>[x,i===0?1:i===1?2:0]));
+const a={path:'INBOX',uid:1,id:'<a@example.invalid>',parent:null};
+const b={path:'INBOX.Sent',uid:1,id:'b',parent:a.id}, c={...b,uid:2,id:'c'};
+const read=(x=a,y=b,z=c)=>indexSnapshot([x,y,z],totals)('INBOX.Sent',1);
+test('siblings and equal UIDs across folders',()=>assert.equal(read().sent,2));
+test('missing ancestor',()=>assert.deepEqual(read({...a,parent:'lost'}),{state:'missing_parent'}));
+test('cycle',()=>assert.equal(read({...a,parent:'b'}).state,'cycle'));
+test('closed thread via sent',()=>assert.deepEqual(read({...a,uid:54}),{state:'closed'}));
+test('duplicate ID',()=>assert.throws(()=>read(a,b,{...c,id:b.id})));
+test('duplicate UID',()=>assert.throws(()=>read(a,b,{...c,uid:1})));
+test('missing page',()=>assert.throws(()=>indexSnapshot([a,b],totals)));
+test('unknown folder',()=>assert.throws(()=>read({...a,path:'other'})));
+test('missing parent field',()=>assert.throws(()=>read({...a,parent:undefined})));
