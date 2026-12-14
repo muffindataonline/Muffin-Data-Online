@@ -9,15 +9,16 @@ export function mailClient(id,token,transport=fetch) {
     if (!(url===origin+'/me' && method==='GET') && (!url.startsWith(base+'/') ||
         /(?:\.\.|%2f|%5c|%2e|[\x00-\x20\\#])/i.test(path) ||
         !(method==='GET' && /^\/folders(?:\/[\w.%~-]+\/messages(?:\?page=\d+&perPage=100&sort=-uid|\/\d+(?:\/text)?)?)?$/.test(path) ||
-          method==='POST' && /^\/(?:drafts|folders|folders\/[\w.%~-]+\/messages\/(?:flags|\d+\/move))$/.test(path) ||
+          method==='POST' && (/^\/folders\/[\w.%~-]+\/messages\/search\?page=\d+&perPage=100&sort=-uid$/.test(path) || /^\/(?:drafts|folders|folders\/[\w.%~-]+\/messages\/(?:flags|\d+\/move))$/.test(path)) ||
           method==='PUT' && /^\/drafts\/\d+$/.test(path)))) throw Error('unsupported route');
     const res=await transport(url,{method,redirect:'error',signal:AbortSignal.timeout(5000),
       headers:{authorization:'Bearer '+token,accept:'application/json','content-type':'application/json'},
       body:body===undefined?undefined:JSON.stringify(body)});
     if (!res.ok) throw Error('provider failure');
     if(method==='GET') return (await readBoundedJson(res.body,2*1024*1024)).parse();
-    const data=path.startsWith('/drafts')?(await readBoundedJson(res.body)).parse().data:null;
-    return {status:res.status,data};
+    const parsed=(method==='POST'&&path.includes('/messages/search?'))?(await readBoundedJson(res.body,2*1024*1024)).parse():null;
+    const data=path.startsWith('/drafts')?(await readBoundedJson(res.body)).parse().data:parsed?.data??null;
+    return {status:res.status,data,pagination:parsed?.pagination};
   }
   return {base,get:url=>request('GET',url),post:(url,data)=>request('POST',url,data),
     put:(url,data)=>request('PUT',url,data)};
