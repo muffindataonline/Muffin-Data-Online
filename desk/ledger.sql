@@ -1,4 +1,10 @@
 -- Isolated management database only. The gateway cannot issue approvals.
+-- desk_schema_meta is the explicit version marker for this isolated-only SQL schema.
+CREATE TABLE desk_schema_meta (
+  version INTEGER PRIMARY KEY NOT NULL CHECK(version=1)
+) STRICT;
+INSERT INTO desk_schema_meta(version) VALUES (1);
+
 CREATE TABLE desk_operation (
   approval_hash TEXT PRIMARY KEY NOT NULL CHECK(length(approval_hash)=64),
   fingerprint TEXT NOT NULL UNIQUE CHECK(length(fingerprint)=64),
