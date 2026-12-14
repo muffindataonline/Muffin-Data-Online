@@ -1,3 +1,4 @@
+import {runCycle} from './cycle.mjs';
 import {createHash} from 'node:crypto';
 import {mailClient} from './provider.mjs';
 import {readSnapshot} from './snapshot.mjs';
@@ -103,7 +104,7 @@ export default {
   async scheduled(event,env){
     if(env.MONITOR_ENABLED!=='true')return;
     valid(event.cron==='*/15 * * * *');
-    try{await poll(env,event.scheduledTime)}catch{throw Error('Monitoring incomplete. Inspect held items.')}
+    try{await runCycle(env.MONITOR_DB,event.scheduledTime,()=>poll(env,event.scheduledTime))}catch{throw Error('Monitoring incomplete. Inspect held items.')}
   }
 };
 
