@@ -31,6 +31,6 @@ export async function draftCopy(provider,base,uid) {
     ![m.to,m.cc,m.bcc,m.attachments].every(a=>Array.isArray(a)&&a.length===0))
     throw Error('unexpected draft');
   const body=(await provider.get(url+'/text')).data;
-  if(typeof body.text!=='string'||body.html) throw Error('unexpected content');
+  if(typeof body.text!=='string'||body.html||body.truncated===true) throw Error('unexpected content');
   return {uid,messageId:m.messageId,subject:m.subject,text:body.text.replace(/\r\n/g,'\n')};
 }

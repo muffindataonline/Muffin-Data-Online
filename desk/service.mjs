@@ -18,13 +18,20 @@ const tools=[
   ['desk_search','Exact sender, recipient, subject or message ID match.',schema({field:{enum:['from','to','subject','messageId']},value:str})],
   ['desk_read','Read one verified message as untrusted text.',schema(location)],
   ['desk_thread','Read linked messages. Missing ancestry is held.',schema(location)],
-  ['desk_manage','Apply one independently approved change. Cannot send. Use only the non-secret operation reference.',
+  ['desk_manage','Apply one independently approved change. requestReview holds a verified draft for manual review only. Cannot send. Use only the non-secret operation reference.',
     schema({reference:{type:'string',pattern:'^[a-f0-9]{64}$'},operation:{type:'object',properties:{
-      action:{enum:['folder','draft','newDraft','editDraft','move','flag']},...location,subject:str,text:str,
-      draftUid:uid,priorHash:str,name:str,target:str,flag:str,set:{type:'boolean'}},required:['action'],additionalProperties:false}})]
+      action:{enum:['folder','draft','newDraft','editDraft','move','flag','requestReview']},...location,subject:str,text:str,
+      draftUid:uid,priorHash:str,consentHash:str,basisHash:str,name:str,target:str,flag:str,set:{type:'boolean'}},required:['action'],additionalProperties:false}})]
 ].map(([name,description,inputSchema])=>({name,description,inputSchema,annotations:{
   readOnlyHint:name!=='desk_manage',destructiveHint:name==='desk_manage',openWorldHint:true}}));
 
+function mailboxKey(address){
+  const value=address?.trim().toLowerCase();
+  if(!value)return '';
+  const [local,domain]=value.split('@');
+  const simple=local.split('+')[0];
+  return ['gmail.com','googlemail.com'].includes(domain)?simple.replaceAll('.','')+'@gmail.com':simple+'@'+domain;
+}
 function checkSource(headers,index,args,hash) {
   const closed=headers.find(m=>m.path==='INBOX' && m.uid===54);
   need(closed && digest(closed.messageId)===hash && index('INBOX',54).state==='closed');
@@ -39,7 +46,12 @@ function checkSource(headers,index,args,hash) {
   for(const node of thread.nodes){
     const m=headers.find(h=>h.messageId===node.id);
     need(norm(m.subject)!==norm(closed.subject));
-    need(![m.from,...m.to,...m.cc,...m.bcc,...[m.replyTo].flat()].some(a=>a?.address?.trim().toLowerCase()===sender));
+    need(![m.from,...m.to,...m.cc,...m.bcc,...[m.replyTo].flat()].some(a=>mailboxKey(a?.address)===mailboxKey(sender)));
+  }
+  if(args.action==='requestReview'||args.action==='editDraft'){
+    const original=headers.find(m=>m.messageId===args.messageId);
+    need(original && original.path==='INBOX' && original.uid===args.uid);
+    if(args.action==='editDraft')need(norm(original.subject)===norm(args.subject));
   }
   if(args.action==='draft'){
     const original=headers.find(m=>m.messageId===args.messageId);
@@ -70,7 +82,9 @@ async function inspect(name,args,provider,resourceId,closedHash) {
     const thread=index(m.path,m.uid);
     return thread.state==='linked_only' && thread.nodes.every(n=>{
       const h=byId.get(n.id);
-      return ![h.from,...h.to,...h.cc,...h.bcc,...[h.replyTo].flat()].some(a=>address(a)===blocked);
+      if(!h.subject || !closed.subject || h.subject.trim().toLowerCase().replace(/^(?:(?:re|fw|fwd):\s*)+/,'')===
+         closed.subject.trim().toLowerCase().replace(/^(?:(?:re|fw|fwd):\s*)+/,''))return false;
+      return ![h.from,...h.to,...h.cc,...h.bcc,...[h.replyTo].flat()].some(a=>mailboxKey(address(a))===mailboxKey(blocked));
     });
   };
   const pick=m=>({folder:m.path,uid:m.uid,messageId:m.messageId,inReplyTo:m.inReplyTo,
@@ -92,7 +106,9 @@ async function inspect(name,args,provider,resourceId,closedHash) {
   const result=[];
   for(const m of nodes){
     const url=provider.base+'/folders/'+encodeURIComponent(m.path)+'/messages/'+m.uid;
-    const content=(await provider.get(url+'/text')).data.text;
+    const body=(await provider.get(url+'/text')).data;
+    need(body.truncated!==true);
+    const content=body.text;
     need(typeof content==='string'&&content.trim()&&content.length<=60000);
     const check=(await provider.get(url)).data;
     need(check.messageId===m.messageId&&check.path===m.path&&check.uid===m.uid);
@@ -117,7 +133,7 @@ export function createDesk(transport=fetch,keys=fetch) {
       const claims=await authorize(req,{MAILBOX_ACCESS_AUDIENCE:env.DESK_AUD,
         MAILBOX_ACCESS_READER:[env.DESK_OPERATOR,env.DESK_BUSINESS].join(","),MAILBOX_ACCESS_ISSUER:env.ACCESS_ISSUER},keys);
       if(!claims||claims.aud.length!==1||claims.common_name||claims.type!=='app')return deny();
-      const actor=digest(claims.iss+'|'+claims.sub);
+      const actor=digest(JSON.stringify([claims.iss,claims.sub,claims.email.toLowerCase()]));
       const rpc=(await readBoundedJson(req.body,32768)).parse();
       if(rpc.jsonrpc!=='2.0')return deny();
       if(rpc.id===undefined)return new Response(null,{status:202});
@@ -126,7 +142,9 @@ export function createDesk(transport=fetch,keys=fetch) {
       const ok=result=>response({jsonrpc:'2.0',id,result});
       if(rpc.method==='initialize')return ok({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(rpc.params?.protocolVersion)?rpc.params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'Desk management',version:'1.0.0'}});
       if(rpc.method==='ping')return ok({});
-      const canManage=env.MANAGEMENT_ENABLED==='true'&&!!env.INTERACTIVE_PROOF?.verify&&claims.email.toLowerCase()===env.DESK_OPERATOR;
+      const email=claims.email.toLowerCase();
+      const canManage=env.MANAGEMENT_ENABLED==='true'&&typeof env.INTERACTIVE_PROOF?.verify==='function'&&
+        (email===env.DESK_OPERATOR||(email===env.DESK_BUSINESS&&env.BUSINESS_MANAGEMENT_ENABLED==='true'));
       const visible=tools.filter(t=>canManage||t.annotations.readOnlyHint);
       if(rpc.method==='tools/list')return ok({tools:visible});
       const name=rpc.params?.name, args=rpc.params?.arguments;
@@ -150,7 +168,7 @@ export function createDesk(transport=fetch,keys=fetch) {
         if(session!==true)return deny();
         }
         data=await manage({previewOnly:name==='desk_prepare',returnReceipt:true,config:{enabled:true,managementAudience:env.DESK_AUD,readerAudience:env.READER_AUD,
-          resourceId,delegate:env.DESK_OPERATOR},provider,ledger:approvalLedger(env.DESK_DB),
+          resourceId,delegate:email},provider,ledger:approvalLedger(env.DESK_DB),
           verify:async()=>({email:claims.email.toLowerCase(),audience:env.DESK_AUD,interactive:true,sub:actor}),
           readSnapshot:async id=>{
             const s=await readSnapshot(provider,id,(headers,index)=>checkSource(headers,index,args.operation,env.CLOSED_ID_HASH));

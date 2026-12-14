@@ -64,3 +64,10 @@ test('provider refuses send endpoints, redirects to other origins and traversal'
     await assert.rejects(api.post(url,{}));
   assert.equal(attempts,0);
 });
+test('business requires explicit enable and separate proof, reader audience always denied',async()=>{
+  const enabled={...manage,BUSINESS_MANAGEMENT_ENABLED:'true'};
+  const roles=await Promise.all([operator,business].map(email=>call(list,{email,sub:email},enabled)));
+  for(const res of roles)assert.ok((await res.json()).result.tools.some(t=>t.name==='desk_manage'));
+  assert.equal((await call(list,{email:business,aud:['reader']},enabled)).status,403);
+  assert.equal((await call(invoke('desk_manage',{reference:'f'.repeat(64),operation:{action:'requestReview'}}),{email:business},enabled)).status,403);
+});

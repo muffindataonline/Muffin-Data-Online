@@ -2,6 +2,7 @@
 // Authenticated principal, operator approval ledger and provider client are trusted
 // dependencies supplied by the private worker, never by a tool argument.
 import { createHash } from 'node:crypto';
+import { requestsStop } from '../worker/meeting-template.js';
 import { draftCopy } from './provider.mjs';
 import { indexSnapshot } from './thread-index.mjs';
 import { readSnapshot } from './snapshot.mjs';
@@ -19,6 +20,12 @@ function plan(o) {
   if (!newDraft && ((o.folder !== 'INBOX' && !(typeof o.folder==='string' && /^INBOX\.Desk-[A-Za-z0-9-]{1,40}$/.test(o.folder) && ['move','flag'].includes(o.action))) || !Number.isSafeInteger(o.uid) || o.uid < 1 ||
       o.uid > 4294967295 || o.uid === 54 || typeof o.messageId !== 'string' ||
       !/^<[^<>\s@]+@[^<>\s@]+>$/.test(o.messageId))) return;
+  if (o.action==='requestReview' && o.folder==='INBOX' &&
+      exact(o,'action folder uid messageId draftUid priorHash consentHash basisHash') &&
+      Number.isSafeInteger(o.draftUid) && o.draftUid>0 && o.draftUid<=4294967295 &&
+      [o.priorHash,o.consentHash,o.basisHash].every(h=>typeof h==='string' && /^[a-f0-9]{64}$/.test(h)) &&
+      o.consentHash!==o.basisHash)
+    return ['review-only',{draft:o.draftUid,consent:o.consentHash,basis:o.basisHash}];
   const editing = o.action==='editDraft' && (freshEdit || exact(o,'action folder uid messageId subject text draftUid priorHash')) &&
       Number.isSafeInteger(o.draftUid) && o.draftUid>0 && /^[a-f0-9]{64}$/.test(o.priorHash);
   if (((newDraft && !freshEdit) || editing || (o.action === 'draft' && exact(o,'action folder uid messageId subject text'))) &&
@@ -54,6 +61,8 @@ export async function manage(deps, assertion, operation, approval) {
     const accounts = (await provider.get(root+'/me'))?.data?.mailboxes;
     if (!Array.isArray(accounts) || accounts.length !== 1 || accounts[0].resourceId !== id ||
         accounts[0].address !== mailbox) return 'denied';
+    const review=o.action==='requestReview';
+    let threadKey;
     if (o.action!=='folder') {
       // Only a trusted reader may supply the snapshot. Missing evidence denies access.
       const snapshot = deps.readSnapshot ? await deps.readSnapshot(id) : await readSnapshot(provider,id);
@@ -67,15 +76,34 @@ export async function manage(deps, assertion, operation, approval) {
       const thread = inspect(o.folder,o.uid);
       if (thread.state !== 'linked_only' ||
           !thread.nodes.some(n=>n.path===o.folder && n.uid===o.uid && n.id===o.messageId) ||
-          (['draft','editDraft'].includes(o.action) && thread.sent>0)) return 'denied';
+          ((review||['draft','editDraft'].includes(o.action)) && thread.sent>0)) return 'denied';
       const msg = (await provider.get(base+'/folders/'+encodeURIComponent(o.folder)+'/messages/'+o.uid))?.data;
       if (msg?.uid !== o.uid || msg.path !== o.folder || msg.messageId !== o.messageId) return 'denied';
+      if(review){
+        // Only a single unambiguous inbound message can enter review.
+        const recipient=msg.from?.address?.toLowerCase();
+        if(thread.nodes.length!==1 || msg.inReplyTo!==null || !recipient || recipient===mailbox ||
+           !/^[^@\\,;<>\s]+@[^@\\,;<>\s]+$/.test(recipient) ||
+           msg.to?.length!==1 || msg.to[0].address.toLowerCase()!==mailbox ||
+           msg.cc?.length!==0 || msg.bcc?.length!==0 ||
+           [msg.replyTo].flat().some(x=>x && x.address?.toLowerCase()!==recipient) ||
+           typeof msg.subject!=='string'||!msg.subject.trim()||/[\r\n]/.test(msg.subject))return 'denied';
+        const source=(await provider.get(base+'/folders/INBOX/messages/'+o.uid+'/text')).data;
+        if(typeof source.text!=='string'||!source.text.trim()||source.truncated===true||
+           requestsStop(source.text)||/\b(?:unsubscribe|stop|opt[ -]?out|do not contact)\b/i.test(source.text))return 'denied';
+        threadKey=sha([mailbox,o.messageId]);
+        req[1].source=sha([recipient,msg.subject,source.text]);
+        req[1].subject='Re: '+msg.subject.replace(/^(?:re:\s*)+/i,'');
       }
-      if(o.action==='editDraft'){
+      }
+      if(o.action==='editDraft'||review){
         const prior=inspect('INBOX.Drafts',o.draftUid);
         if(prior.state!=='linked_only'||prior.nodes.length!==1 ||
            !await ledger.owns(principal.sub,o.draftUid,o.priorHash,o.messageId||null))return 'denied';
-        if(sha(await draftCopy(provider,base,o.draftUid))!==o.priorHash)return 'denied';
+        const copy=await draftCopy(provider,base,o.draftUid);
+        if(sha(copy)!==o.priorHash)return 'denied';
+        if(review && (copy.subject!==req[1].subject ||
+          !/^(?:Hello [\p{L} '-]{1,48},\n\n)?Thanks for your enquiry\. Would you be open to a founder-led call\? Please share your preferred date, time and timezone\. Reply STOP to opt out\.$/u.test(copy.text)))return 'denied';
       }
     }
     const [suffix,body,expected] = req;
@@ -85,6 +113,11 @@ export async function manage(deps, assertion, operation, approval) {
     // check protected threads and consume once. In-flight claims cannot expire into retry.
     claim = await ledger.consume(approval, fingerprint, principal.sub);
     if (claim?.fingerprint !== fingerprint || claim?.consumed !== true || !claim?.id) return 'denied';
+    if(review){
+      if(!await ledger.holdReview(claim.id,principal.sub,threadKey,o))throw Error('conflicting review');
+      await ledger.finish(claim.id,'held');
+      return {state:'held_for_review',authorized:false};
+    }
     const write=o.action==='editDraft'?provider.put:provider.post;
     const response = await write(base+suffix,body,{redirect:'error',retries:0});
     const state = response?.status === expected ? 'submitted' : 'held';

@@ -27,18 +27,21 @@ npx --no-install wrangler deploy --dry-run --outdir .release/transport --config 
 # Include the separate management bundle for review only. No routing or deployment.
 npx --no-install wrangler deploy --dry-run --outdir .release/desk --config wrangler.desk.jsonc
 cp desk/ledger.sql .release/desk/ledger.sql
+npx --no-install wrangler deploy --dry-run --outdir .release/monitor --config wrangler.monitor.jsonc --env isolated
+cp desk/monitor.sql .release/monitor/monitor.sql
 
 # 3. Reproducible tarball (sorted, fixed mtime/owner, gzip without timestamp).
-tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - dist .release/worker .release/scheduler .release/transport .release/desk \
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - dist .release/worker .release/scheduler .release/transport .release/desk .release/monitor \
   | gzip -n -9 > "$OUT/muffinjobs-release.tar.gz"
 SHA256="$(sha256sum "$OUT/muffinjobs-release.tar.gz" | cut -d' ' -f1)"
 echo "$SHA256  muffinjobs-release.tar.gz" > "$OUT/muffinjobs-release.tar.gz.sha256"
 
 jq --arg sha256 "$SHA256" --arg bytes "$(stat -c%s "$OUT/muffinjobs-release.tar.gz")" \
    --arg worker_sha256 "$(sha256sum .release/worker/index.js | cut -d' ' -f1)" \
+   --arg monitor_sha256 "$(sha256sum .release/monitor/monitor.js | cut -d' ' -f1)" \
    --arg desk_sha256 "$(sha256sum .release/desk/service.js | cut -d' ' -f1)" \
    --arg scheduler_sha256 "$(sha256sum .release/scheduler/outreach-scheduler.js | cut -d' ' -f1)" \
-   '. + {sha256:$sha256, bytes:($bytes|tonumber), worker_sha256:$worker_sha256, desk_sha256:$desk_sha256, scheduler_sha256:$scheduler_sha256}' dist/release.json > "$OUT/release-manifest.json"
+   '. + {sha256:$sha256, bytes:($bytes|tonumber), worker_sha256:$worker_sha256, desk_sha256:$desk_sha256, monitor_sha256:$monitor_sha256, scheduler_sha256:$scheduler_sha256}' dist/release.json > "$OUT/release-manifest.json"
 
 echo "Release packaged"
 echo "  tree:    $TREE"

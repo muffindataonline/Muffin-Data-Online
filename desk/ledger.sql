@@ -28,3 +28,18 @@ CREATE TRIGGER immutable_event BEFORE UPDATE ON desk_event
 BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER retain_event BEFORE DELETE ON desk_event
 BEGIN SELECT RAISE(ABORT,'retained'); END;
+-- Immutable review intake. Never read by a sender or a reservation job.
+CREATE TABLE desk_review_hold (
+  thread_hash TEXT PRIMARY KEY NOT NULL CHECK(length(thread_hash)=64),
+  approval_hash TEXT UNIQUE NOT NULL REFERENCES desk_operation(approval_hash),
+  source_uid INTEGER NOT NULL CHECK(source_uid>0 AND source_uid<>54),
+  draft_uid INTEGER NOT NULL CHECK(draft_uid>0),
+  draft_hash TEXT NOT NULL CHECK(length(draft_hash)=64),
+  consent_hash TEXT NOT NULL CHECK(length(consent_hash)=64),
+  basis_hash TEXT NOT NULL CHECK(length(basis_hash)=64 AND basis_hash<>consent_hash),
+  received_at INTEGER NOT NULL DEFAULT(unixepoch())
+) STRICT;
+CREATE TRIGGER freeze_hold BEFORE UPDATE ON desk_review_hold
+BEGIN SELECT RAISE(ABORT,'review hold'); END;
+CREATE TRIGGER keep_hold BEFORE DELETE ON desk_review_hold
+BEGIN SELECT RAISE(ABORT,'review hold'); END;

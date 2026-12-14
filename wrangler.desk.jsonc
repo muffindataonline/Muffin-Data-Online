@@ -5,5 +5,5 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
-  "vars": {"DESK_ENABLED":"false","MANAGEMENT_ENABLED":"false"}
+  "vars": {"DESK_ENABLED":"false","MANAGEMENT_ENABLED":"false","BUSINESS_MANAGEMENT_ENABLED":"false"}
 }

@@ -163,3 +163,43 @@ test('replace only an owned draft and verify new provider UID',async()=>{
   const result=await run(op);
   assert.equal(result.state,'verified');assert.equal(result.draftUid,3);
 });
+function reviewFixture(){
+  const f=fixture(), {deps}=f;
+  const original={path:'INBOX',uid:7,messageId:msg.messageId,inReplyTo:null,subject:'Call',
+    from:{address:'sender@example.invalid'},to:[{address:'hello@muffindata.online'}],cc:[],bcc:[]};
+  const copy={uid:2,messageId:'<copy@example.invalid>',subject:'Re: Call',
+    text:'Thanks for your enquiry. Would you be open to a founder-led call? Please share your preferred date, time and timezone. Reply STOP to opt out.'};
+  const source={text:'Please arrange a call.'};
+  const get=deps.provider.get;
+  deps.provider.get=async url=>url.endsWith('/7')?{data:original}:url.endsWith('/7/text')?{data:source}:
+    url.endsWith('/2')?{data:{...(await get(url)).data,subject:copy.subject}}:
+    url.endsWith('/2/text')?{data:{text:copy.text}}:get(url);
+  deps.readSnapshot=async()=>{
+    const s=snapshot();s.totals.set('INBOX.Drafts',1);
+    s.rows.push({path:'INBOX.Drafts',uid:2,id:copy.messageId,parent:null});return s;
+  };
+  deps.ledger.owns=async()=>true;
+  const holds=[];
+  deps.ledger.holdReview=async(...args)=>{holds.push(args);return true};
+  const op={action:'requestReview',...msg,draftUid:2,consentHash:'1'.repeat(64),basisHash:'2'.repeat(64),
+    priorHash:createHash('sha256').update(JSON.stringify(copy)).digest('hex')};
+  return {...f,original,copy,source,op,holds};
+}
+test('approval for review creates one hold and no send or provider writes',async()=>{
+  const {deps,op,run,calls,holds}=reviewFixture();
+  deps.previewOnly=true;
+  assert.equal((await run(op)).fingerprint.length,64);assert.equal(holds.length,0);
+  deps.previewOnly=false;
+  assert.deepEqual(await run(op),{state:'held_for_review',authorized:false});
+  assert.equal(await run(op),'denied');
+  assert.equal(holds.length,1);assert.equal(calls.length,0);
+});
+for(const [name,mutate] of Object.entries({
+  closed:f=>f.op.uid=54,override:f=>f.op.to='override',alias:f=>f.original.replyTo={address:'other@example.invalid'},
+  optOut:f=>f.source.text='Please stop.',truncated:f=>f.source.truncated=true,wrongTarget:f=>f.original.to=[],
+  missingBasis:f=>delete f.op.basisHash,unowned:f=>f.deps.ledger.owns=async()=>false,
+  altered:f=>f.copy.text+=' Changed',ambiguous:f=>f.original.inReplyTo='<other@example.invalid>'
+})) test('review denied: '+name,async()=>{
+  const f=reviewFixture();mutate(f);assert.equal(await f.run(f.op),'denied');
+  assert.equal(f.holds.length+f.calls.length,0);
+});
