@@ -36,33 +36,28 @@ function mailboxKey(address){
   const simple=local.split('+')[0];
   return ['gmail.com','googlemail.com'].includes(domain)?simple.replaceAll('.','')+'@gmail.com':simple+'@'+domain;
 }
-function checkSource(headers,index,args,hash) {
-  const closed=headers.find(m=>m.path==='INBOX' && m.uid===54);
-  need(closed && digest(closed.messageId)===hash && index('INBOX',54).state==='closed');
-  const sender=closed.from?.address?.trim().toLowerCase();
-  need(sender);
-  const norm=s=>s.trim().toLowerCase().replace(/^(?:(?:re|fw|fwd):\s*)+/,'');
-  if(args.subject) need(norm(args.subject)!==norm(closed.subject));
-  if(args.text) need(!args.text.toLowerCase().includes(sender)&&!args.text.includes(closed.messageId));
+function checkSource(headers,index,args,protectedIdHash) {
+  need(!headers.some(m=>m.path==='INBOX'&&m.uid===54));
+  need(!headers.some(m=>digest(m.messageId)===protectedIdHash||digest(m.inReplyTo||'')===protectedIdHash));
+  if(args.uid===54)return need(false);
   if(!args.uid)return;
   const thread=index(args.folder,args.uid);
   need(thread.state==='linked_only');
-  for(const node of thread.nodes){
-    const m=headers.find(h=>h.messageId===node.id);
-    need(norm(m.subject)!==norm(closed.subject));
-    need(![m.from,...m.to,...m.cc,...m.bcc,...[m.replyTo].flat()].some(a=>mailboxKey(a?.address)===mailboxKey(sender)));
-  }
+  for(const node of thread.nodes)
+    need(digest(node.id)!==protectedIdHash&&digest(node.parent||'')!==protectedIdHash);
+  const norm=s=>s.trim().toLowerCase().replace(/^(?:(?:re|fw|fwd):\\s*)+/,'');
   if(args.action==='requestReview'||args.action==='editDraft'){
     const original=headers.find(m=>m.messageId===args.messageId);
-    need(original && original.path==='INBOX' && original.uid===args.uid);
+    need(original&&original.path==='INBOX'&&original.uid===args.uid&&digest(original.messageId)!==protectedIdHash);
     if(args.action==='editDraft')need(norm(original.subject)===norm(args.subject));
   }
   if(args.action==='draft'){
     const original=headers.find(m=>m.messageId===args.messageId);
-    need(original && norm(original.subject)===norm(args.subject));
-    need(!headers.some(m=>m.path==='INBOX.Drafts' && norm(m.subject)===norm(args.subject)));
+    need(original&&digest(original.messageId)!==protectedIdHash&&norm(original.subject)===norm(args.subject));
+    need(!headers.some(m=>m.path==='INBOX.Drafts'&&norm(m.subject)===norm(args.subject)));
   }
 }
+
 
 const management=tools.find(t=>t.name==='desk_manage');
 tools.push({...management,name:'desk_prepare',description:'Compute an approval fingerprint for a proposed operation without mutation.',
@@ -202,8 +197,7 @@ export function createDesk(transport=fetch,keys=fetch) {
           verify:async()=>({email:claims.email.toLowerCase(),audience:env.DESK_AUD,interactive:true,sub:actor}),
           readSnapshot:async id=>{
             const s=await readSnapshot(provider,id,(headers,index)=>checkSource(headers,index,args.operation,env.CLOSED_ID_HASH));
-            const closed=s.rows.find(m=>m.path==='INBOX'&&m.uid===54);
-            need(closed&&digest(closed.id)===env.CLOSED_ID_HASH);
+            need(!s.rows.some(m=>m.path==='INBOX'&&m.uid===54));
             return s;
           }},null,args.operation,name==='desk_prepare'?'0'.repeat(64):args.reference);
       }else data=await inspect(name,args,provider,resourceId,env.CLOSED_ID_HASH);
