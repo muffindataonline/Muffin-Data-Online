@@ -53,6 +53,9 @@ test('only operator can request management with interactive verification',async(
     const names=(await (await call(list,claims,env)).json()).result.tools.map(x=>x.name);
     assert.equal(names.length,n);assert.ok(!names.some(x=>/send|forward|dispatch/.test(x)));
   }
+  const listed=await (await call(list,{},manage)).json();
+  const action=listed.result.tools.find(x=>x.name==='desk_manage').inputSchema.properties.operation.properties.action.enum;
+  assert.deepEqual(action,['folder','move','flag','requestReview']);
   assert.equal((await call(invoke('desk_manage',{reference:'a'.repeat(64),operation:{action:'folder',name:'Desk-Ok'}}),{},manage)).status,403);
 });
 test('read tools filter closed thread and validate exact message identity',async()=>{
