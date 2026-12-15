@@ -24,7 +24,7 @@ const tools=[
   ['desk_thread','Read linked messages. Missing ancestry is held.',schema(location)],
   ['desk_manage','Apply one independently approved change. requestReview holds a verified draft for manual review only. Cannot send. Use only the non-secret operation reference.',
     schema({reference:{type:'string',pattern:'^[a-f0-9]{64}$'},operation:{type:'object',properties:{
-      action:{enum:['folder','draft','newDraft','editDraft','move','flag','requestReview']},...location,subject:str,text:str,
+      action:{enum:['folder','move','flag','requestReview']},...location,
       draftUid:uid,priorHash:str,consentHash:str,basisHash:str,name:str,target:str,flag:str,set:{type:'boolean'}},required:['action'],additionalProperties:false}})]
 ].map(([name,description,inputSchema])=>({name,description,inputSchema,annotations:{
   readOnlyHint:name!=='desk_manage',destructiveHint:name==='desk_manage',openWorldHint:true}}));
@@ -45,16 +45,9 @@ function checkSource(headers,index,args,protectedIdHash) {
   need(thread.state==='linked_only');
   for(const node of thread.nodes)
     need(digest(node.id)!==protectedIdHash&&digest(node.parent||'')!==protectedIdHash);
-  const norm=s=>s.trim().toLowerCase().replace(/^(?:(?:re|fw|fwd):\\s*)+/,'');
-  if(args.action==='requestReview'||args.action==='editDraft'){
+  if(args.action==='requestReview'){
     const original=headers.find(m=>m.messageId===args.messageId);
     need(original&&original.path==='INBOX'&&original.uid===args.uid&&digest(original.messageId)!==protectedIdHash);
-    if(args.action==='editDraft')need(norm(original.subject)===norm(args.subject));
-  }
-  if(args.action==='draft'){
-    const original=headers.find(m=>m.messageId===args.messageId);
-    need(original&&digest(original.messageId)!==protectedIdHash&&norm(original.subject)===norm(args.subject));
-    need(!headers.some(m=>m.path==='INBOX.Drafts'&&norm(m.subject)===norm(args.subject)));
   }
 }
 

@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {manage} from './management.mjs';
-import {DatabaseSync} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {approvalLedger} from './ledger.mjs';
 const approval='b'.repeat(64);
 const msg={folder:'INBOX',uid:7,messageId:'<test@example.invalid>'};
 const flag={...msg,action:'flag',flag:'\\Seen',set:true};
@@ -71,27 +68,23 @@ test('deny answered and unbound drafts',async()=>{
     assert.equal(await run(op),'denied');
   assert.equal(calls.length,0);
 });
-for(const lost of [false,true]) test('SQL-backed draft contention, lost response='+lost,async t=>{
-  const db=new DatabaseSync(':memory:');
-  t.after(()=>db.close());
-  db.exec(readFileSync(new URL('./ledger.sql',import.meta.url),'utf8'));
-  const {deps,run}=fixture();
-  const hash=x=>createHash('sha256').update(x).digest('hex');
-  const fp=hash(JSON.stringify(['test',deps.config.delegate,'hello@muffindata.online','synthetic',
-    'INBOX',7,msg.messageId,'/drafts',{subject:draft.subject,text:draft.text}]));
-  db.prepare("INSERT INTO desk_operation VALUES(?,?,'test','reviewer',unixepoch(),unixepoch()+60,0,'approved',NULL,NULL,NULL,NULL,NULL)").run(hash(approval),fp);
-  deps.ledger=approvalLedger({prepare:sql=>({bind:(...args)=>({first:async()=>db.prepare(sql).get(...args)})})});
-  let attempts=0;
-  deps.provider.post=async()=>{attempts++;if(lost) throw Error('timeout');return {status:201,data:{folder:'INBOX.Drafts',uid:2}}};
-  assert.equal(await run({...draft,text:'changed'}),'denied');
-  const results=await Promise.all(Array.from({length:20},()=>run(draft)));
-  assert.equal(results.filter(x=>x==='denied').length,19);
-  assert.equal(await run(draft),'denied');
-  assert.equal(attempts,1);
-  assert.equal(db.prepare('SELECT state FROM desk_operation').get().state,lost?'held':'submitted');
+test('threadless draft create and edit actions fail closed before mailbox or approval access',async()=>{
+  const {deps,run,calls}=fixture();
+  let reads=0,claims=0;
+  deps.provider.get=async()=>{reads++;throw Error('draft write must be rejected before mailbox access')};
+  deps.ledger.consume=async()=>{claims++;throw Error('draft write must be rejected before approval consumption')};
+  const operations=[
+    draft,
+    {action:'newDraft',subject:'Synthetic',text:'Synthetic only'},
+    {...msg,action:'editDraft',draftUid:2,priorHash:'a'.repeat(64),subject:'Edited',text:'Replacement'}
+  ];
+  for(const operation of operations)assert.equal(await run(operation),'denied');
+  assert.equal(reads,0);
+  assert.equal(claims,0);
+  assert.equal(calls.length,0);
 });
 for (const [input,path] of [[flag,'folders/INBOX/messages/flags'],[move,'folders/INBOX/messages/7/move'],
-  [draft,'drafts'],[{action:'folder',name:'Desk-Test'},'folders']]) {
+  [{action:'folder',name:'Desk-Test'},'folders']]) {
   test(input.action+' exactly once under contention',async()=>{
     const {calls,run}=fixture();
     assert.deepEqual((await Promise.all([run(input),run(input)])).sort(),['denied','submitted']);
@@ -124,44 +117,6 @@ for(const outcome of ['timeout',207,500,302])test('hold '+outcome+' without retr
   const {deps,run}=fixture();let calls=0;
   deps.provider.post=async()=>{calls++;if(outcome==='timeout')throw Error();return {status:outcome}};
   assert.equal(await run(flag),'held');assert.equal(await run(flag),'denied');assert.equal(calls,1);
-});
-test('draft readback mismatch holds and cannot retry',async()=>{
-  const {run,calls}=fixture();
-  const request={action:'newDraft',subject:'Mismatched',text:'Should differ'};
-  assert.equal(await run(request),'held');
-  assert.equal(await run(request),'denied');
-  assert.equal(calls.length,1);
-});
-test('recipient-free standalone draft verified by readback',async()=>{
-  const {run,deps}=fixture();
-  deps.returnReceipt=true;
-  const result=await run({action:'newDraft',subject:draft.subject,text:draft.text});
-  assert.equal(result.state,'verified');
-  assert.equal(result.draftUid,2);
-  assert.equal(result.priorHash.length,64);
-});
-test('replace only an owned draft and verify new provider UID',async()=>{
-  const {run,deps}=fixture();
-  const prior={uid:2,messageId:'<copy@example.invalid>',subject:draft.subject,text:draft.text};
-  const priorHash=createHash('sha256').update(JSON.stringify(prior)).digest('hex');
-  const op={action:'editDraft',draftUid:2,priorHash,subject:'Edited',text:'Replacement'};
-  deps.readSnapshot=async()=>{
-    const s=snapshot();s.totals.set('INBOX.Drafts',1);
-    s.rows.push({path:'INBOX.Drafts',uid:2,id:prior.messageId,parent:null});return s;
-  };
-  deps.returnReceipt=true;
-  deps.ledger.owns=async()=>false;
-  assert.equal(await run(op),'denied');
-  deps.ledger.owns=async()=>true;
-  assert.equal(await run({...op,priorHash:'c'.repeat(64)}),'denied');
-  const get=deps.provider.get;
-  deps.provider.get=async url=>url.endsWith('/3/text')?{data:{text:op.text}}:url.endsWith('/3')?
-    {data:{...(await get(url)).data,uid:3,subject:op.subject}}:get(url);
-  deps.provider.put=async url=>{
-    assert.ok(url.endsWith('/drafts/2'));return {status:200,data:{folder:'INBOX.Drafts',uid:3}};
-  };
-  const result=await run(op);
-  assert.equal(result.state,'verified');assert.equal(result.draftUid,3);
 });
 function reviewFixture(){
   const f=fixture(), {deps}=f;
