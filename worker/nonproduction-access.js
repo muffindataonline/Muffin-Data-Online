@@ -24,7 +24,10 @@ function remoteKeys(issuer, fetchKeys) {
 
 /** Verify a Cloudflare Access assertion for development and staging only. */
 export async function authorizeNonProductionRequest(request, env, fetchKeys = globalThis.fetch) {
-  if (env?.APP_ENV !== "development" && env?.APP_ENV !== "staging") return true;
+  const host = new URL(request.url).hostname;
+  if (env?.APP_ENV === undefined) return ["localhost", "127.0.0.1", "[::1]"].includes(host);
+  if (env.APP_ENV === "production") return ["www.muffindata.online", "muffindata.online"].includes(host);
+  if (env?.APP_ENV !== "development" && env?.APP_ENV !== "staging") return false;
 
   const assertion = request.headers.get("cf-access-jwt-assertion");
   const issuer = env.NONPROD_ACCESS_ISSUER;

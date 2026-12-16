@@ -53,15 +53,27 @@ test("rejects a validly shaped assertion with an invalid signature", async () =>
   assert.equal(await authorizeNonProductionRequest(request(await makeToken({ signingKey: attacker.privateKey })), env, fetchKeys), false);
 });
 
-test("accepts a rotated signing key after resolving the new key id", async () => {
+test("a warm resolver rejects an unknown key during cooldown and reloads after rotation", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let calls = 0;
   const rotatedPair = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
   const rotatedJwk = await crypto.subtle.exportKey("jwk", rotatedPair.publicKey);
   const rotatedFetch = async (url, options) => {
     assert.equal(url, issuer + "/cdn-cgi/access/certs");
     assert.equal(options.redirect, "manual");
+    if (++calls === 1) return fetchKeys(url, options);
     return Response.json({ keys: [{ ...rotatedJwk, alg: "RS256", kid: "rotated-key" }] });
   };
-  assert.equal(await authorizeNonProductionRequest(request(await makeToken({ kid: "rotated-key", signingKey: rotatedPair.privateKey })), env, rotatedFetch), true);
+  const valid = (req) => authorizeNonProductionRequest(req, env, rotatedFetch);
+  const old = request(await makeToken());
+  const rotated = request(await makeToken({ kid: "rotated-key", signingKey: rotatedPair.privateKey }));
+  assert.equal(await valid(old), true);
+  assert.equal(await valid(rotated), false);
+  assert.equal(calls, 1);
+  t.mock.timers.tick(5001);
+  assert.equal(await valid(rotated), true);
+  assert.equal(await valid(old), false);
+  assert.equal(calls, 2);
 });
 
 test("rejects wrong issuer, audience, identity, not-before and expired claims", async () => {
@@ -78,6 +90,15 @@ test("key-fetch failures and missing signing keys deny access", async () => {
   assert.equal(await authorizeNonProductionRequest(request(token), env, async () => Response.json({ keys: [] })), false);
 });
 
-test("production is unchanged and does not fetch Access keys", async () => {
-  assert.equal(await authorizeNonProductionRequest(request(null), { ...env, APP_ENV: "production" }, async () => { throw new Error("must not fetch"); }), true);
+test("missing or mismatched environment cannot exempt staging from Access", async () => {
+  assert.equal(await authorizeNonProductionRequest(new Request("http://localhost/"), {}), true);
+  for (const APP_ENV of [undefined, "invalid", "production"]) {
+    assert.equal(await authorizeNonProductionRequest(request(null), { APP_ENV }), false);
+  }
+});
+
+test("public production hosts do not fetch Access keys", async () => {
+  for (const host of ["www.muffindata.online", "muffindata.online"]) {
+    assert.equal(await authorizeNonProductionRequest(new Request("https://" + host), { APP_ENV: "production" }, async () => { throw new Error("must not fetch"); }), true);
+  }
 });

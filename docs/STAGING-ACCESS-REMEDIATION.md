@@ -1,70 +1,35 @@
-# Development and staging Access remediation
+# Development and staging Access release checklist
 
-**Status: prepared, not applied.** No Cloudflare Access application, policy, account MFA, Worker variable, or deployment was changed.
+Preparation only. A merge into develop can trigger deployment. Hold both merges until the deployment owner authorizes the change and the checks below pass.
 
-## Scope and prerequisites
+## Verify the existing application
 
-Protect these separate self-hosted public hostnames before another Worker deployment:
+Use the existing Muffin Data Staging & Development application in Zero Trust → Access controls → Applications. Do not create duplicates. Verify both staging.muffindata.online and dev.muffindata.online, the single founder email Allow rule, Cloudflare IdP, 8h session, binding and HttpOnly cookies. Keep production and the mailbox gateway separate. Verify no conflicting path rules, alternate public domains, previews or workers.dev exposure. Test logged-out redirects and authenticated founder access separately on both hosts.
 
-- `dev.muffindata.online` → Worker `muffin-data-dev`
-- `staging.muffindata.online` → Worker `muffin-data-staging`
+Read the team domain in Zero Trust Settings. The observed issuer is https://white-sun-f5cf.cloudflareaccess.com. Read the full AUD under Additional settings → AUD tag (observed suffix d644ddf7). The application UUID is not the AUD. Verify NONPROD_ACCESS_ISSUER, NONPROD_ACCESS_AUDIENCE and NONPROD_ACCESS_EMAILS against these values and the exact founder identity on both Workers. Never print credentials or assertions. These bindings are absent from both checked-in Wrangler configs. Verify deployment preserves all three before promotion. Missing configuration denies access.
 
-Use a separate Access application per hostname and exact-email allow policies. Do not include the production apex or `www` hosts. Do not add public path overrides, service-token bypasses, or broad email-domain rules. Confirm the identity-provider ID, exact authorized operator email addresses, and each application's resulting AUD tag in the account before filling placeholders.
+Verify administrator enrollment, successful recovery and effective account enforcement separately. Do not change MFA from this procedure.
 
-## API schema checked
+## Resolve automation access before merge
 
-The current Cloudflare Access application API accepts a `self_hosted` application with a required `domain`, and a `destinations` list. The legacy `self_hosted_domains` property is deprecated; use `destinations`. Policies may be referenced by policy UUID or supplied inline. The reusable policy API requires a decision and an include array. An exact email include takes the form `{ "email": { "email": "person@example.com" } }`. The example below intentionally contains no account identifiers or real identities and has not been submitted.
+The smoke script supports CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET. The current founder policy does not grant machine access. The guard requires a verified user email and subject. The signed Email Desk status script only supplies the staging signature and rejects redirects. Synthetic fixtures inject a user JWT and do not establish live CI access.
 
-1. Create a reusable Access policy using `POST /accounts/{account_id}/access/policies`:
+Hold deployment until an independently reviewed probe design works at both layers. Prefer a private read-only release/health probe with a dedicated machine identity, exact audience and path, plus a separate founder session for protected UI checks. Keep status HMAC validation. Never forward human cookies to CI or accept login redirects as smoke success. No bypass policy. Verify a wrong principal, invalid assertion and unapproved path fail closed. The current smoke script posts a synthetic contact and requires separate write authorization or a reviewed read-only replacement.
 
-```json
-{
-  "name": "Muffin Data staging operators",
-  "decision": "allow",
-  "include": [
-    { "email": { "email": "<authorized-operator-email>" } }
-  ]
-}
-```
+## Protected release and rollback
 
-This exact-email policy payload uses only schema-confirmed fields. MFA is handled separately through account administrator enrollment and enforcement; do not add an unverified MFA policy selector.
+1. Require green Test and build, resolved threads and current independent human approval on each develop PR. Review workflow changes before approving CI. For promotion require Promotion gate, an independent current approval matching STAGING_APPROVERS and the staging environment approval. Confirm the named approval logic runs in trusted code.
+2. Compare the final tree to the deployed source. The comparison 7dca3964..963112df changes 12 desk files without migration files. Recheck the actual candidate. Match the deployed-development artifact for the exact tree and verify SHA-256. Save previous Worker and scheduler version IDs, bindings, flags, route and Access evidence.
+3. In an authorized protected runner, confirm account and staging DB binding muffin-data-db-staging (ebf9714c-3ebc-4807-96fb-35c7fbf13ce7). Run `npx --no-install wrangler d1 migrations list DB --remote --config wrangler.staging.jsonc` and `npx --no-install wrangler d1 time-travel info muffin-data-db-staging --config wrangler.staging.jsonc`. Save bookmark, UTC time and DB UUID privately. Review the consent guard repair plan and pending migrations. deploy.sh can change triggers and applies migrations before Worker deployment. Stop for any unapproved write or incompatible schema.
+4. After separate authorization use protected staging only. Compare deployment marker, tree, digest, Worker and scheduler versions. Verify release JSON, health, noindex, Access denial and operator access, staging-only D1, disabled sending and no active cron. Do not accept a login page as release evidence.
+5. On failure stop promotion. Use protected Rollback with staging and the captured Worker version ID after approval. Verify scheduler separately. Verify authenticated release identity again. Worker rollback does not undo database changes. Preserve Access and require separate approval and data-loss review for any staging-only restore.
 
-2. Create one application per environment using `POST /accounts/{account_id}/access/apps`, replacing `domain`, `uri`, and policy UUID with the verified environment-specific values:
+## Logging proposal only
+
+Existing development and staging configs enable observability. Review this alternative before applying anything.
 
 ```json
-{
-  "name": "Muffin Data Staging",
-  "type": "self_hosted",
-  "domain": "staging.muffindata.online",
-  "destinations": [
-    { "type": "public", "uri": "staging.muffindata.online" }
-  ],
-  "policies": ["<staging-policy-uuid>"],
-  "session_duration": "1h",
-  "app_launcher_visible": false
-}
+{"observability":{"logs":{"enabled":true,"invocation_logs":false,"head_sampling_rate":0.05},"traces":{"enabled":false}}}
 ```
 
-Create an equivalent development app targeting only `dev.muffindata.online` and a separate exact-email policy. Read back the application and policy after creation; verify no bypass/public overrides, exact host coverage, policy order, identity provider, MFA requirement, and returned AUD. Never expose the AUD or identity allowlist in public logs; store the non-secret issuer, AUD and allowlist as the dedicated Worker variables `NONPROD_ACCESS_ISSUER`, `NONPROD_ACCESS_AUDIENCE`, and `NONPROD_ACCESS_EMAILS` only after the founder has approved the exact identities. These values are not currently configured in `wrangler.dev.jsonc` or `wrangler.staging.jsonc`.
-
-## Founder account MFA
-
-The founder or Cloudflare Super Administrator should open **My Profile → Authentication** and enroll at least two supported factors (for example, an authenticator app and a security key), then save recovery codes securely. A Super Administrator should then open the Cloudflare account's **Members** page, verify each administrator's 2FA status, and enable **2FA Enforcement** for the account. Verify the effective setting and enrolled administrators before changing any Access or deployment control. Codex did not perform these account-level changes.
-
-## Staging release, backup and rollback runbook
-
-1. Require an eligible independent review of the exact proposed head and all required CI checks. A workflow showing `action_required` has not run; an authorized repository maintainer must approve and start that CI run. Do not use alternate accounts or bypass protection.
-2. Confirm `staging` merge SHA, exact tree, development-tested release artifact and SHA-256 provenance. Wait for the normal staging environment approval; do not manually deploy from the dashboard.
-3. Before deployment, record the current staging Worker version and capture the staging D1 database's current Time Travel bookmark/restore point from Cloudflare's supported D1 tooling. Record the database ID and timestamp; do not run schema-changing SQL. Confirm production DB and release identifiers are distinct.
-4. Confirm both Access applications/policies are active and exact; set the non-secret issuer, app AUD and exact authorized email allowlist on each environment without placing them in repository files. Do not deploy while any value or policy is missing.
-5. Run protected staging deployment; verify the deployment's source commit and artifact digest match the approved release.
-6. Smoke-test no assertion, malformed assertion, wrong identity, wrong AUD, wrong issuer, expired assertion, valid operator, isolated staging D1 identity, flags off, no cron, and no production route changes. Do not write to real customer mail or live CRM.
-7. Roll back via the protected staging workflow to the recorded previous Worker version. Do not remove Access to make rollback work. If a D1 change is ever introduced separately, restore only from a reviewed staging database bookmark after independent approval; this code change has no migration and must not require a database restore.
-
-Rollback through the protected Worker deployment workflow to the previously verified staging version. Restore only the matching staging Access app/policy configuration if the deployment is rolled back; do not remove Access protection as a rollback shortcut. Keep the old application version and configuration evidence until a protected rollback is verified.
-
-## Schema references
-
-- [Cloudflare Access application create API](https://developers.cloudflare.com/api/zero-trust/access/applications/methods/create/)
-- [Cloudflare Access reusable policy create API](https://developers.cloudflare.com/api/zero-trust/access/policies/methods/create/)
-- [Cloudflare Access JWT validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
+Allow only fixed event codes, environment and aggregate counts. Reject URLs, headers, assertions, free-form exceptions, messages, identities and customer data. Check sampled synthetic output for redaction and account usage against the included allowance before activation. Sampling alone does not redact data.
