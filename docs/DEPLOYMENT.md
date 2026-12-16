@@ -133,8 +133,10 @@ D1 *Read*, so CI cannot change the production database. Account ID: Workers & Pa
   Each environment must allow exactly its own branch. On MuffinJobs, `production` not allowing `main` was the
   one thing that blocked the first production deploy.
 - **Settings → Secrets and variables → Actions → Variables:** `STAGING_APPROVERS` and `PRODUCTION_APPROVERS` =
-  your GitHub username (comma-separate more people). Staging/production only deploy when a listed approver
-  merged or approved the PR.
+  approved GitHub usernames (comma-separate multiple people). A listed approver must actively approve the
+  current PR head; the author or merge actor cannot substitute for that independent review. The staging
+  approval is checked by the required `Promotion gate` status before merge and checked again before deployment.
+  Production checks the same approval after merge.
 - **Settings → Rules (recommended):** require PRs on `main`, `staging`, `develop`; required checks
   **Test and build** (+ **Promotion gate** on `staging`/`main`).
 
@@ -148,7 +150,9 @@ git commit -m "Add dev/staging/production CI/CD pipeline"
 git push -u origin develop
 ```
 Development runs: it creates and migrates the dev database, then deploys to https://dev.muffindata.online.
-Then open PR `develop → staging` and merge it, then PR `staging → main` and merge it, approving the runs when asked.
+Then open PR `develop → staging`, get an active approval from a configured staging approver, and merge only
+after `Promotion gate` passes. Repeat for `staging → main` with a configured production approver. Any separate
+environment protection prompt must also be approved before that deployment can proceed.
 
 ## Day to day
 Feature branch → PR into `develop` (auto-deploys to dev) → PR `develop → staging` → PR `staging → main`.
