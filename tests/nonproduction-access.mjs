@@ -1,3 +1,4 @@
+import "./probe-recovery.mjs";
 import { probeClient, smoke } from "../scripts/ci/access-probe.mjs";
 import { preflight, verifyRollback } from "../scripts/ci/probe-bindings.mjs";
 import { readFileSync } from "node:fs";
@@ -110,7 +111,8 @@ test("public production hosts do not fetch Access keys", async () => {
 
 const clientId = "a".repeat(32) + ".access";
 const machineAud = "b".repeat(64);
-const machine = { ...env, NONPROD_PROBE_CLIENT_ID: clientId, NONPROD_PROBE_AUDIENCE: machineAud,
+const objectID = "8".repeat(64);
+const machine = { ...env, NONPROD_PROBE_OBJECT_ID:objectID, NONPROD_PROBE_CLIENT_ID: clientId, NONPROD_PROBE_AUDIENCE: machineAud,
   NONPROD_PROBE_KEY: "f".repeat(64), CF_ACCESS_CLIENT_ID: clientId, CF_ACCESS_CLIENT_SECRET: "synthetic-test-secret" };
 let coordinator;
 before(async () => {
@@ -149,7 +151,7 @@ before(async () => {
   }));
   await coordinator.ready;
   machine.PROBE_NONCES = {
-    idFromName:name=>name,
+    idFromName:name=>objectID,
     get:name=>({async claim(...args) {
       const response = await coordinator.dispatchFetch("https://fixture.invalid/", {
         method:"POST", body:JSON.stringify([name,args])
@@ -224,9 +226,9 @@ test("smoke checks issue exactly two isolated GETs and stop on redirect or stale
 });
 test("deployment preflight pins environment, account, D1, audience, identity, disabled flags and secret types", async () => {
   const cfg = {...machine,CLOUDFLARE_ACCOUNT_ID:identity.cloudflareAccountId,CLOUDFLARE_API_TOKEN:"fixture",
-    PROBE_TARGET:"staging",EXPECTED_ACCESS_EMAIL:email,EXPECTED_PROBE_AUD:machineAud};
+    PROBE_TARGET:"staging",EXPECTED_PROBE_OBJECT_ID:objectID,EXPECTED_ACCESS_EMAIL:email,EXPECTED_PROBE_AUD:machineAud};
   const values = {APP_ENV:"staging",OUTREACH_SENDING_ENABLED:"false",OUTREACH_GOVERNANCE_ENABLED:"false",
-    PRIVATE_DISPATCH_ENABLED:"false", PRIVATE_DISPATCH_MODE:"disabled", NONPROD_ACCESS_EMAILS:email,
+    NONPROD_PROBE_OBJECT_ID:objectID, PRIVATE_DISPATCH_ENABLED:"false", PRIVATE_DISPATCH_MODE:"disabled", NONPROD_ACCESS_EMAILS:email,
     NONPROD_ACCESS_ISSUER:"https://white-sun-f5cf.cloudflareaccess.com",NONPROD_ACCESS_AUDIENCE:audience,
     NONPROD_PROBE_AUDIENCE:machineAud,NONPROD_PROBE_CLIENT_ID:clientId};
   const bindings = Object.entries(values).map(([name,text])=>({name,text,type:"plain_text"}));
@@ -240,6 +242,7 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     return Response.json({success:true,result:{bindings:list}});
   },createHash("sha256").update(audience).digest("hex"));
   await run(bindings);
+  await assert.rejects(run(bindings,{...cfg,EXPECTED_PROBE_OBJECT_ID:"7".repeat(64)}));
   await assert.rejects(run(bindings.map(b=>b.name==="PROBE_NONCES"?{...b,script_name:"muffin-data-probe-nonces-development"}:b)));
   for (const name of ["CF_ACCESS_CLIENT_SECRET","OUTREACH_TRANSPORT_KEY","HOSTINGER_MAILBOX_RESOURCE_ID"]) {
     await assert.rejects(run([...bindings,{name,type:"secret_text"}]));
@@ -366,9 +369,9 @@ test("disposable D1 validates full schema, consent guards, mail trigger drift an
 test("legacy and mismatched rollback pins fail before Wrangler runs", () => {
   const version = "01234567-1234-1234-1234-000000000000";
   const tree = "c".repeat(40);
-  const pin = "probe-v2:staging:"+version+":"+tree;
+  const pin = "probe-v3:staging:"+version+":"+tree;
   verifyRollback("staging",version,tree,pin);
-  for (const value of [undefined,"",pin.replace("v2","v1"),pin.replace("staging","development"),pin+"0"]) {
+  for (const value of [undefined,"",pin.replace("v3","v2"),pin.replace("v3","v1"),pin.replace("staging","development"),pin+"0"]) {
     assert.throws(()=>verifyRollback("staging",version,tree,value));
   }
   assert.throws(()=>verifyRollback("staging",version,"f".repeat(40),pin));
@@ -385,7 +388,7 @@ test("stacked CI has no deployment environment, secret references or persisted c
 
 test("missing, unavailable, ambiguous or timed-out coordination fails closed with no credential exposure", async () => {
   const req = await signed();
-  const ns = claim => ({idFromName:name=>name,get:()=>({claim})});
+  const ns = claim => ({idFromName:name=>objectID,get:()=>({claim})});
   for (const binding of [undefined, {}, ns(()=>{throw Error("sensitive fixture");}),ns(()=>1),ns(()=>new Promise(()=>{}))]) {
     const denied = await guardNonProductionRequest(req.clone(),{...machine,PROBE_NONCES:binding},fetchKeys);
     assert.equal(denied.status,401);
@@ -423,7 +426,7 @@ test("two workerd verifiers race the same signed proof against one SQLite object
     import {authorizeNonProductionRequest} from "./worker/nonproduction-access.js";
     const keys = async () => Response.json({keys:[${JSON.stringify({...jwk,alg:"RS256",kid:"test-key"})}]});
     export default {async fetch(req,env) {
-      return new Response(null,{status:await authorizeNonProductionRequest(req,env,keys)?204:401});
+      return new Response(null,{status:await authorizeNonProductionRequest(req,{...env,NONPROD_PROBE_OBJECT_ID:env.PROBE_NONCES.idFromName("muffin-probes:staging").toString()},keys)?204:401});
     }};
   `);
   const common = {modules:true,compatibilityDate:"2025-09-01"};
@@ -448,4 +451,29 @@ test("alarm prunes expired digests and a full coordinator denies without evictin
   const stub = machine.PROBE_NONCES.get("capacity");
   assert.equal(await stub.claim(),0);
   assert.equal(await stub.claim("staging","f".repeat(64),Math.floor(Date.now()/1000)),false);
+});
+
+test("missing pin or replacement namespace cannot consume fresh or replayed proofs",async()=>{
+  const proof=await signed();
+  assert.equal(await allowed(proof),true);
+  let called=false;
+  const replacement={idFromName:()=>"7".repeat(64),get:()=>{called=true;return {claim:()=>true}}};
+  for(const req of [proof.clone(),await signed()]){
+    assert.equal(await allowed(req,{...machine,PROBE_NONCES:replacement}),false);
+    assert.equal(await allowed(req,{...machine,NONPROD_PROBE_OBJECT_ID:undefined}),false);
+  }
+  assert.equal(called,false);
+});
+
+test("lost reply after an atomic commit cannot be retried, even with the same proof on another verifier",async()=>{
+  const proof=await signed();
+  let consumed=false;
+  const dropped={...machine.PROBE_NONCES,get:id=>({async claim(...args){
+    consumed=await machine.PROBE_NONCES.get(id).claim(...args);
+    throw Error("synthetic lost response");
+  }})};
+  assert.equal(await allowed(proof,{...machine,PROBE_NONCES:dropped}),false);
+  assert.equal(consumed,true);
+  const second=await import("../worker/nonproduction-access.js?after-lost-response");
+  assert.equal(await second.authorizeNonProductionRequest(proof.clone(),machine,fetchKeys),false);
 });

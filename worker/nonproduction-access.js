@@ -89,7 +89,11 @@ async function verifyProbe(request, env) {
   const data = bytes.encode(["probe-v1", env.APP_ENV, env.NONPROD_PROBE_CLIENT_ID, nonce].join("\n"));
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
     byte => byte.toString(16).padStart(2, "0")).join("");
-  const stub = namespace.get(namespace.idFromName("muffin-probes:" + env.APP_ENV));
+  // A replaced namespace could otherwise silently start with empty replay state.
+  const id = namespace.idFromName("muffin-probes:" + env.APP_ENV);
+  const expected = env.NONPROD_PROBE_OBJECT_ID;
+  if (!/^[a-f0-9]{64}$/.test(expected ?? "") || id.toString() !== expected) return false;
+  const stub = namespace.get(id);
   let timer;
   try {
     const result = await Promise.race([

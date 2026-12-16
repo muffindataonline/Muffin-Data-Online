@@ -166,7 +166,8 @@ before(async () => {
               return worker.fetch(request, { ...env, DB: undefined });
             }
             if (new URL(request.url).hostname === 'staging.muffindata.online') {
-              return worker.fetch(request, { ...env, APP_ENV: 'staging', DB: undefined });
+              return worker.fetch(request, { ...env, APP_ENV: 'staging', DB: undefined,
+                NONPROD_PROBE_OBJECT_ID: env.PROBE_NONCES.idFromName('muffin-probes:staging').toString() });
             }
             return worker.fetch(request, env);
           },

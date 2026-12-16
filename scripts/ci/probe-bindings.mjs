@@ -16,7 +16,7 @@ export function verifyRollback(target, version, tree, pin) {
   if (!Object.hasOwn(targets, target) ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(version ?? "") ||
       !/^[0-9a-f]{40}$/.test(tree ?? "") ||
-      pin !== ["probe-v2", target, version, tree].join(":")) {
+      pin !== ["probe-v3", target, version, tree].join(":")) {
     throw Error("Unverified rollback target");
   }
 }
@@ -55,6 +55,8 @@ export async function preflight(environment, env, transport = fetch, expectedDig
       digest(plain("NONPROD_ACCESS_AUDIENCE")) !== expectedDigest ||
       plain("NONPROD_ACCESS_EMAILS") !== env.EXPECTED_ACCESS_EMAIL ||
       !/^[^@,\s*]+@[^@,\s*]+$/.test(env.EXPECTED_ACCESS_EMAIL ?? "") ||
+      !/^[a-f0-9]{64}$/.test(env.EXPECTED_PROBE_OBJECT_ID ?? "") ||
+      plain("NONPROD_PROBE_OBJECT_ID") !== env.EXPECTED_PROBE_OBJECT_ID ||
       plain("NONPROD_PROBE_CLIENT_ID") !== env.CF_ACCESS_CLIENT_ID ||
       plain("NONPROD_PROBE_AUDIENCE") !== env.EXPECTED_PROBE_AUD ||
       !/^[a-f0-9]{64}$/.test(env.EXPECTED_PROBE_AUD ?? "") || digest(env.EXPECTED_PROBE_AUD) === expectedDigest ||

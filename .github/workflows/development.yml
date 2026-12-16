@@ -111,6 +111,7 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
           PROBE_TARGET: ${{ vars.PROBE_TARGET }}
+          EXPECTED_PROBE_OBJECT_ID: ${{ vars.EXPECTED_PROBE_OBJECT_ID }}
           EXPECTED_PROBE_AUD: ${{ secrets.EXPECTED_PROBE_AUD }}
           EXPECTED_ACCESS_EMAIL: ${{ secrets.EXPECTED_ACCESS_EMAIL }}
         run: bash scripts/ci/deploy.sh development
