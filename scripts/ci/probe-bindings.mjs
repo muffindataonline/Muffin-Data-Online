@@ -10,6 +10,17 @@ const targets = {
   development: ["muffin-data-dev", "2807f35d-243a-4e3d-b32f-c879310dbd8b"],
 };
 
+// Only a version previously tested with this probe contract is eligible.
+// The reviewed pin comes from the protected environment, never from dispatch input.
+export function verifyRollback(target, version, tree, pin) {
+  if (!Object.hasOwn(targets, target) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(version ?? "") ||
+      !/^[0-9a-f]{40}$/.test(tree ?? "") ||
+      pin !== ["probe-v1", target, version, tree].join(":")) {
+    throw Error("Unverified rollback target");
+  }
+}
+
 export async function preflight(environment, env, transport = fetch, expectedDigest = audienceHash) {
   const stop = () => { throw Error("Protected Worker binding verification failed"); };
   if (!Object.hasOwn(targets, environment) || env.CLOUDFLARE_ACCOUNT_ID !== identity.cloudflareAccountId ||
@@ -29,12 +40,12 @@ export async function preflight(environment, env, transport = fetch, expectedDig
     if (b?.type !== "plain_text" || typeof b.text !== "string" || !b.text) stop();
     return b.text;
   };
-  if (bindings.some(b => ["OUTREACH_TRANSPORT", "RESEND_API_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN", "PRIVATE_DISPATCH_KEY"].includes(b.name))) stop();
+  if (bindings.some(b => ["OUTREACH_TRANSPORT", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_MAILBOX_RESOURCE_ID", "CF_ACCESS_CLIENT_SECRET", "RESEND_API_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN", "PRIVATE_DISPATCH_KEY"].includes(b.name))) stop();
   const db = bindings.filter(b => b.type === "d1");
   if (db.length !== 1 || db[0].name !== "DB" || db[0].id !== id ||
       plain("APP_ENV") !== environment || plain("OUTREACH_SENDING_ENABLED") !== "false" ||
       plain("OUTREACH_GOVERNANCE_ENABLED") !== "false" ||
-      (environment === "staging" && plain("PRIVATE_DISPATCH_MODE") !== "disabled") ||
+      ((environment === "staging" || map.has("PRIVATE_DISPATCH_MODE")) && plain("PRIVATE_DISPATCH_MODE") !== "disabled") ||
       ((environment === "staging" || map.has("PRIVATE_DISPATCH_ENABLED")) && plain("PRIVATE_DISPATCH_ENABLED") !== "false") ||
       plain("NONPROD_ACCESS_ISSUER") !== "https://white-sun-f5cf.cloudflareaccess.com" ||
       digest(plain("NONPROD_ACCESS_AUDIENCE")) !== expectedDigest ||
@@ -48,6 +59,11 @@ export async function preflight(environment, env, transport = fetch, expectedDig
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { await preflight(process.argv[2], process.env); }
+  try {
+    if (process.argv[3] === "--rollback") {
+      verifyRollback(process.argv[2], process.env.VERSION_ID, process.env.PREVIOUS_TREE, process.env.APPROVED_ROLLBACK);
+    }
+    await preflight(process.argv[2], process.env);
+  }
   catch { console.error("Worker bindings absent, inaccessible or inconsistent"); process.exitCode = 1; }
 }

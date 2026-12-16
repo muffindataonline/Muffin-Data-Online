@@ -1,0 +1,40 @@
+name: Access candidate
+on:
+  pull_request:
+    branches: [codex/nonproduction-access-jwt]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: access-candidate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  offline:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/read-only-access-probes'
+    name: Offline Access and release safeguards
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Verify merged candidate parents
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git cat-file -p HEAD | awk '/^parent / {print $2}' | xargs)" = "$BASE $HEAD"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check:envs
+      - run: npm run test:workers
+      - run: npm run test:outreach
+      - run: node --test tests/founder-operations.mjs
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:release

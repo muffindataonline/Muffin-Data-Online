@@ -1,5 +1,5 @@
 import { probeClient, smoke } from "../scripts/ci/access-probe.mjs";
-import { preflight } from "../scripts/ci/probe-bindings.mjs";
+import { preflight, verifyRollback } from "../scripts/ci/probe-bindings.mjs";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import identity from "../shared/business-identity.json" with { type: "json" };
@@ -18,7 +18,7 @@ const env = { APP_ENV: "staging", NONPROD_ACCESS_ISSUER: issuer, NONPROD_ACCESS_
 
 async function makeToken({ alg = "RS256", claims = {}, kid = "test-key", signingKey = keyPair.privateKey } = {}) {
   const header = part({ alg, kid });
-  const payload = part({ iss: issuer, aud: [audience], sub: "synthetic-operator", email, exp: Math.floor(Date.now() / 1000) + 120, ...claims });
+  const payload = part({ type: "app", iss: issuer, aud: [audience], sub: "synthetic-operator", email, exp: Math.floor(Date.now() / 1000) + 120, ...claims });
   const input = `${header}.${payload}`;
   const signature = await crypto.subtle.sign(algorithm, signingKey, Buffer.from(input));
   return `${input}.${Buffer.from(signature).toString("base64url")}`;
@@ -191,6 +191,9 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     return Response.json({success:true,result:{bindings:list}});
   },createHash("sha256").update(audience).digest("hex"));
   await run(bindings);
+  for (const name of ["CF_ACCESS_CLIENT_SECRET","OUTREACH_TRANSPORT_KEY","HOSTINGER_MAILBOX_RESOURCE_ID"]) {
+    await assert.rejects(run([...bindings,{name,type:"secret_text"}]));
+  }
   for (const b of bindings) await assert.rejects(run(bindings.filter(item=>item!==b)));
   await assert.rejects(run([...bindings,{type:"d1",name:"OTHER"}]));
   await assert.rejects(run(bindings,{...cfg,PROBE_TARGET:"development"}));
@@ -214,7 +217,7 @@ test("deployment schema inspection sends only SELECTs and stops on wrong identit
     for (const scenario of ["wrong-id","drift","write","history"]) {
       const code = `
         import {readdirSync} from "node:fs";
-        process.argv = ["node","probe","${target}"];
+        process.argv = ["node","scripts/ci/verify-deployment-schema.mjs","${target}"];
         const name = {development:"muffin-data-db-dev",staging:"muffin-data-db-staging",production:"muffin-data-db"}[process.argv[2]];
         const mode = "${scenario}";
         globalThis.fetch = async (url, opts) => {
@@ -242,4 +245,85 @@ test("rollback requires explicit nonproduction version and tree plus authenticat
   const workflow = readFileSync(new URL("../.github/workflows/rollback.yml", import.meta.url),"utf8");
   assert.match(workflow,/probe-bindings\.mjs[\s\S]*VERSION_ID" =~ [^\n]+PREVIOUS_TREE" =~ [^\n]+exit 1[\s\S]*wrangler rollback [\s\S]*versions \| length == 1[\s\S]*access-probe\.mjs/);
   assert.doesNotMatch(workflow,/\|\| echo/);
+});
+
+test("rejects non-application assertions and configuration with malformed machine audience", async () => {
+  for (const type of [undefined, "org", "service"]) {
+    assert.equal(await allowed(request(await makeToken({claims:{type}}))), false);
+    assert.equal(await allowed(await signed({type})), false);
+  }
+  assert.equal(await allowed(await signed({aud:["bad"]}), {...machine,NONPROD_PROBE_AUDIENCE:"bad"}),false);
+  assert.equal(await allowed(await signed({service_token_id:"other.access"})),false);
+  assert.equal(await allowed(await signed({service_token_id:clientId})),true);
+});
+
+test("separate isolates do not share replay state; rotating the proof key rejects old proofs", async () => {
+  const second = await import("../worker/nonproduction-access.js?isolated-copy");
+  const proof = await signed();
+  assert.equal(await allowed(proof),true);
+  assert.equal(await second.authorizeNonProductionRequest(proof.clone(), machine, fetchKeys),true);
+  const old = await signed();
+  assert.equal(await allowed(old,{...machine,NONPROD_PROBE_KEY:"e".repeat(64)}),false);
+});
+
+test("disposable D1 validates full schema, consent guards, mail trigger drift and migration history", async () => {
+  const {createRequire} = await import("node:module");
+  const {readdirSync} = await import("node:fs");
+  const {unstable_splitSqlQuery} = await import("wrangler");
+  const {verifySchema} = await import("../scripts/ci/verify-deployment-schema.mjs");
+  const {planGovernanceRepair} = await import("../repairs/plan-governance-schema-repair.mjs");
+  const {canonicalSchema} = await import("../scripts/compare-d1-schema-0005-0006.mjs");
+  const {Miniflare,convertV4MiniflareOptions} = createRequire(createRequire(import.meta.url).resolve("wrangler"))("miniflare");
+  const runtime = new Miniflare(convertV4MiniflareOptions({
+    modules:true, script:"export default { fetch() {return new Response(null,{status:403})} }",
+    d1Databases:{DB:"disposable-schema-test"}, compatibilityDate:"2025-09-01"
+  }));
+  try {
+    const db = await runtime.getD1Database("DB");
+    const read = async sql => {
+      assert.match(sql,/^SELECT /i);
+      const {results,meta} = await db.prepare(sql).all();
+      assert.equal(meta.rows_written,0);
+      assert.equal(meta.changes,0);
+      return results;
+    };
+    const check = () => verifySchema("staging",read);
+    await assert.rejects(check(),/d1_migrations/);
+    await db.prepare("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT UNIQUE)").run();
+    const dir = new URL("../migrations/",import.meta.url);
+    for (const name of readdirSync(dir).filter(n=>n.endsWith(".sql")).sort()) {
+      const statements = unstable_splitSqlQuery(readFileSync(new URL(name,dir),"utf8"));
+      await db.batch([...statements.map(sql=>db.prepare(sql)),db.prepare("INSERT INTO d1_migrations(name) VALUES (?)").bind(name)]);
+    }
+    await assert.rejects(check(),/schema repair/);
+    for (const sql of planGovernanceRepair(canonicalSchema()).statements) await db.prepare(sql).run();
+    await check();
+    await verifySchema("development",read);
+    await db.prepare("DROP TRIGGER hostinger_reply_holds_cold_reservations").run();
+    await assert.rejects(check(),/Mail safety trigger drift/);
+    await db.prepare("CREATE TRIGGER hostinger_reply_holds_cold_reservations BEFORE INSERT ON outreach_ledger BEGIN SELECT 1; END").run();
+    await assert.rejects(check(),/Mail safety trigger drift/);
+    await db.prepare("DELETE FROM d1_migrations WHERE id=1").run();
+    await assert.rejects(check(),/Migration history/);
+  } finally { await runtime.dispose(); }
+});
+
+test("legacy and mismatched rollback pins fail before Wrangler runs", () => {
+  const version = "01234567-1234-1234-1234-000000000000";
+  const tree = "c".repeat(40);
+  const pin = "probe-v1:staging:"+version+":"+tree;
+  verifyRollback("staging",version,tree,pin);
+  for (const value of [undefined,"",pin.replace("v1","v0"),pin.replace("staging","development"),pin+"0"]) {
+    assert.throws(()=>verifyRollback("staging",version,tree,value));
+  }
+  assert.throws(()=>verifyRollback("staging",version,"f".repeat(40),pin));
+  assert.throws(()=>verifyRollback("production",version,tree,pin));
+});
+
+test("stacked CI has no deployment environment, secret references or persisted credentials", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/access-candidate.yml",import.meta.url),"utf8");
+  assert.match(workflow,/pull_request:\s+branches: \[codex\/nonproduction-access-jwt\]/);
+  assert.match(workflow,/permissions:\s+contents: read\s+concurrency:/);
+  assert.match(workflow,/persist-credentials: false/);
+  assert.doesNotMatch(workflow,/pull_request_target|environment:|secrets\b|id-token:|deploy\b|upload-artifact/);
 });

@@ -14,7 +14,38 @@ const hostingerTriggers = new Map([
   ['hostinger_reply_holds_cold_reservations', '0008_hostinger_thread_replies.sql'],
 ]);
 
-try {
+import { pathToFileURL } from "node:url";
+import { canonicalSchema, compareSchema } from "../compare-d1-schema-0005-0006.mjs";
+
+export async function verifySchema(environment, read) {
+  if (!Object.hasOwn(targets, environment)) throw Error("Unknown deployment target");
+  const directory = new URL('../../migrations/', import.meta.url);
+  const declared = readdirSync(directory).filter((name) => /^\d+_.+\.sql$/.test(name)).sort();
+  const applied = (await read('SELECT name FROM d1_migrations ORDER BY id')).map(({ name }) => name);
+  if (applied.length !== declared.length || applied.some((name, index) => name !== declared[index])) {
+    throw new Error('Migration history must exactly match this release.');
+  }
+  if (environment !== "production") {
+    const schemaQuery = readFileSync(new URL('../d1-schema-0005-0006.sql', import.meta.url), 'utf8');
+    async function plan() {
+      const rows = await read(schemaQuery);
+      const required = row => hostingerTriggers.has(row.name);
+      const changes = compareSchema(canonicalSchema(true).filter(required), rows.filter(required));
+      if (Object.values(changes).some(list => list.length)) throw Error("Mail safety trigger drift");
+      return planGovernanceRepair(rows.filter(row => !required(row)));
+    }
+
+    const before = await plan();
+    if (before.statements.length) throw Error("Separate authorized schema repair required.");
+    const [review] = await read(`SELECT count(*) AS violations FROM (${before.reviewSql})`);
+    if (review?.violations !== 0) throw new Error('Existing eligible prospects need private consent or authorization review.');
+    if (before.canonicalObjects !== 42 || before.supplementalTriggers.length !== 2) {
+      throw new Error('The consent guards or canonical schema did not verify during preflight.');
+    }
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) try {
   const [environment] = process.argv.slice(2);
   if (!Object.hasOwn(targets, environment)) throw new Error('Unknown deployment target.');
   const [configPath, expectedName, expectedId] = targets[environment];
@@ -58,27 +89,7 @@ try {
   if (identity?.uuid !== expectedId || identity.name !== expectedName) {
     throw new Error('Cloudflare did not confirm the database identity.');
   }
-  const directory = new URL('../../migrations/', import.meta.url);
-  const declared = readdirSync(directory).filter((name) => /^\d+_.+\.sql$/.test(name)).sort();
-  const applied = (await read('SELECT name FROM d1_migrations ORDER BY id')).map(({ name }) => name);
-  if (applied.length !== declared.length || applied.some((name, index) => name !== declared[index])) {
-    throw new Error('Migration history must exactly match this release.');
-  }
-  if (environment !== "production") {
-    const schemaQuery = readFileSync(new URL('../d1-schema-0005-0006.sql', import.meta.url), 'utf8');
-    async function plan() {
-      const rows = await read(schemaQuery);
-      return planGovernanceRepair(rows.filter(({ name }) => !applied.includes(hostingerTriggers.get(name))));
-    }
-
-    const before = await plan();
-    if (before.statements.length) throw Error("Separate authorized schema repair required.");
-    const [review] = await read(`SELECT count(*) AS violations FROM (${before.reviewSql})`);
-    if (review?.violations !== 0) throw new Error('Existing eligible prospects need private consent or authorization review.');
-    if (before.canonicalObjects !== 42 || before.supplementalTriggers.length !== 2) {
-      throw new Error('The consent guards or canonical schema did not verify during preflight.');
-    }
-  }
+  await verifySchema(environment, read);
   console.log("Read-only deployment prerequisites passed.");
 } catch (error) {
   console.error(`::error::Deployment read-only schema check failed`);

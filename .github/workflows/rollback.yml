@@ -39,24 +39,29 @@ jobs:
       name: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts --no-audit
       - name: Check current protected bindings before rollback
         if: inputs.environment != 'production'
         env:
           TARGET: ${{ inputs.environment }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          APPROVED_ROLLBACK: ${{ vars.APPROVED_ROLLBACK }}
+          VERSION_ID: ${{ inputs.version_id }}
+          PREVIOUS_TREE: ${{ inputs.previous_tree }}
           PROBE_TARGET: ${{ vars.PROBE_TARGET }}
           EXPECTED_PROBE_AUD: ${{ secrets.EXPECTED_PROBE_AUD }}
           EXPECTED_ACCESS_EMAIL: ${{ secrets.EXPECTED_ACCESS_EMAIL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
-        run: node scripts/ci/probe-bindings.mjs "$TARGET"
+        run: node scripts/ci/probe-bindings.mjs "$TARGET" --rollback
       - name: Roll back
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -86,6 +91,19 @@ jobs:
             npx --no-install wrangler deployments status --config "$CONFIG" --json | jq -e --arg id "$VERSION_ID" '
               (.versions | length == 1) and ((.versions[0] | .version_id // .versionId // .id) == $id)' >/dev/null
           fi
+      - name: Recheck restored bindings
+        if: inputs.environment != 'production'
+        env:
+          TARGET: ${{ inputs.environment }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROBE_TARGET: ${{ vars.PROBE_TARGET }}
+          EXPECTED_PROBE_AUD: ${{ secrets.EXPECTED_PROBE_AUD }}
+          EXPECTED_ACCESS_EMAIL: ${{ secrets.EXPECTED_ACCESS_EMAIL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
+        run: node scripts/ci/probe-bindings.mjs "$TARGET"
       - name: Verify authenticated rollback release
         if: inputs.environment != 'production'
         env:

@@ -37,3 +37,15 @@ Existing development and staging configs enable observability. Review this alter
 ```
 
 Allow only fixed event codes, environment and aggregate counts. Reject URLs, headers, assertions, free-form exceptions, messages, identities and customer data. Check sampled synthetic output for redaction and account usage against the included allowance before activation. Sampling alone does not redact data.
+
+## Stacked validation and rollback admission
+
+For the #69/#70 stack, require the Offline Access and release safeguards job on the exact two-parent merge candidate. The workflow handles pull_request only, uses read-only contents permission and no deployment environment, and does not persist Git credentials. This supplemental check cannot replace the protected develop checks. Do not integrate either branch until the combined revision is reviewed and the automatic development deployment is separately authorized.
+
+Before rollback, an independent release owner must verify that the prior version preserves the current Access and machine contract, service bindings, disabled flags, D1 schema and tree. Only after an isolated rehearsal, set protected environment variable APPROVED_ROLLBACK to `probe-v1:<environment>:<full-worker-version-uuid>:<full-tree-sha>`. Never derive the pin solely from workflow dispatch inputs. Legacy versions without the guard must remain unpinned. If there is no compatible prior version, halt for a reviewed roll-forward or a separately approved recovery plan. A missing preflight binding blocks automated rollback and requires operator intervention. Recheck restored bindings and authenticated release identity before clearing the incident.
+
+## Replay and revocation acceptance
+
+A synthetic second isolate accepted the original proof in testing. Never interpret local nonce filtering as global replay protection. Before enabling automated probes, require independently approved linearizable nonce consumption, for example a dedicated environment-specific Durable Object with atomic insert-if-absent and bounded expiry. No customer data or signed request material belongs there. Use a digest of the environment, client ID and nonce. Expire entries only after the full accepted window including clock skew. Reject on timeouts, partitions or full capacity. No resource is provisioned by this change.
+
+In a controlled account, test service-token revocation with fresh and previously issued assertions, old and new JWKS keys and multiple isolates. Reject old proofs after independent key rotation and deny access if any route or alternate hostname can omit Access. An identity mismatch fixture does not demonstrate edge revocation. Keep monitoring off until these gates pass.

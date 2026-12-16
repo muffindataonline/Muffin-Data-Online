@@ -13,7 +13,7 @@ export const accessTestBindings = {
 const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 async function token() {
   const header = part({ alg: "RS256", kid: "synthetic-env-key" });
-  const payload = part({ iss: issuer, aud: [audience], sub: "synthetic-operator", email, exp: Math.floor(Date.now() / 1000) + 120 });
+  const payload = part({ type: "app", iss: issuer, aud: [audience], sub: "synthetic-operator", email, exp: Math.floor(Date.now() / 1000) + 120 });
   const input = `${header}.${payload}`;
   const signature = await crypto.subtle.sign(algorithm, keyPair.privateKey, Buffer.from(input));
   return `${input}.${Buffer.from(signature).toString("base64url")}`;

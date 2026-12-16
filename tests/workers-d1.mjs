@@ -196,7 +196,7 @@ before(async () => {
       OUTREACH_ACCESS_EXEC_REPORT: "synthetic-report-principal",
       NONPROD_ACCESS_ISSUER: issuer, NONPROD_ACCESS_AUDIENCE: audience,
       NONPROD_PROBE_CLIENT_ID: "a".repeat(32) + ".access", NONPROD_PROBE_KEY: "bc".repeat(32),
-      NONPROD_PROBE_AUDIENCE: "probe-staging",
+      NONPROD_PROBE_AUDIENCE: "b".repeat(64),
       NONPROD_ACCESS_EMAILS: "synthetic-operator@example.test",
       OUTREACH_STAGING_SIGNING_KEY: stagingKey,
       PRIVATE_DISPATCH_KEY: privateKey,
@@ -492,7 +492,7 @@ function stagingAccessAssertion(extra = {}) {
   const header = json({ alg: "RS256", kid: testJwk.kid });
   const payload = json({
     iss: issuer, aud: [audience], exp: Math.floor(Date.now() / 1000) + 120,
-    sub: "synthetic-staging-operator", email: "synthetic-operator@example.test", ...extra,
+    type: "app", sub: "synthetic-staging-operator", email: "synthetic-operator@example.test", ...extra,
   });
   const input = header + "." + payload;
   return input + "." + sign("RSA-SHA256", Buffer.from(input), keys.privateKey).toString("base64url");
@@ -527,7 +527,7 @@ test("Workers verifies the Access signature and confines each principal to its a
 
 test("machine status needs Service Auth and the original status HMAC", async () => {
   const id = "a".repeat(32) + ".access";
-  const jwt = stagingAccessAssertion({ common_name: id, sub: "", type: "app", aud: ["probe-staging"], email: undefined });
+  const jwt = stagingAccessAssertion({ common_name: id, sub: "", type: "app", aud: ["b".repeat(64)], email: undefined });
   const client = probeClient("staging", { CF_ACCESS_CLIENT_ID: id, CF_ACCESS_CLIENT_SECRET: "synthetic-only-credential", NONPROD_PROBE_KEY: "bc".repeat(32) },
     (url, options) => runtime.dispatchFetch(url, { ...options, headers: { ...options.headers, "cf-access-jwt-assertion": jwt } }));
   await checkStagingEmailDesk(stagingKey, client.get);
