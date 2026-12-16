@@ -6,6 +6,8 @@ const allowed='34a9b5ab540ea749fdfb9ab4107e9bcfc63bee31eb08ee64824f3e04775491cb'
 const requireOk=x=>{if(!x)throw Error('calendar held')};
 export function meetingTime(instant,timeZone){
   requireOk(typeof instant==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:00(?:Z|[+-]\d\d:\d\d)$/.test(instant));
+  const date=instant.slice(0,10);
+  requireOk(new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date && Number(instant.slice(11,13))<24);
   const display=zone=>new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(new Date(instant));
   requireOk(typeof timeZone==='string'&&timeZone.length>0);
   return {utc:new Date(instant).toISOString(),ist:display('Asia/Kolkata'),local:display(timeZone)};
@@ -50,7 +52,7 @@ export async function approvedMeeting(env,proposal,transport=fetch){
     const api=await businessCalendar(env.CALENDAR_TOKEN,organizer,transport);
     const base='calendars/'+encodeURIComponent(organizer)+'/events';
     const free=(await api('freeBusy',{timeMin:begin.utc,timeMax:finish.utc,items:[{id:organizer}]})).calendars?.[organizer];
-    requireOk(Array.isArray(free?.busy)&&!free.errors?.length&&!free.busy.length);
+    requireOk(Array.isArray(free?.busy)&&free.errors===undefined&&!free.busy.length);
     requireOk(typeof env.MEETING_CRM?.recordVerified==='function'&&
       await env.MEETING_APPROVAL.claimFounderApproved({id,fingerprint,organizer,guest,caseHash,start:begin.utc,end:finish.utc,zone})===true);
     claimed=true;

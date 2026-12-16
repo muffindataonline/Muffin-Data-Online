@@ -63,3 +63,37 @@ test('availability reports a busy interval without creating an event',async()=>{
   assert.equal(result.available,false);
   assert.equal(f.calls.filter(c=>c.url.includes('/events?')).length,0);
 });
+
+
+test('ambiguous freeBusy errors cannot consume founder approval or attempt an invitation',async()=>{
+  for(const errors of [{reason:'incomplete'},false,null,'']){
+    const f=calendarFixture();
+    let claimed=false;
+    const config={...env,MEETING_APPROVAL:{claimFounderApproved:async()=>{claimed=true;return true}}};
+    const transport=(url,opts)=>url.endsWith('/freeBusy')
+      ?Response.json({calendars:{[organizer]:{busy:[],errors}}}):f.transport(url,opts);
+    assert.equal(await approvedMeeting(config,proposal,transport),'blocked');
+    assert.equal(claimed,false);
+    assert.equal(f.calls.some(c=>c.url.includes('/events')),false);
+  }
+});
+
+test('impossible dates and rollover times are blocked before any calendar call',async()=>{
+  for(const start of ['2099-02-29T00:00:00Z','2099-01-01T24:00:00Z']){
+    const f=calendarFixture();
+    await assert.rejects(availability(env,{start,end:new Date(Date.parse(start)+1800000).toISOString().replace('.000',''),zone:'UTC'},f.transport));
+    assert.equal(f.calls.length,0);
+  }
+});
+
+test('loss after a calendar write requires reconciliation and prevents a second creation',async()=>{
+  const f=calendarFixture();
+  const interrupted=async(url,opts)=>{
+    const result=await f.transport(url,opts);
+    if(url.includes('/events?'))throw Error('synthetic timeout');
+    return result;
+  };
+  assert.equal(await approvedMeeting(env,proposal,interrupted),'reconcile_no_retry');
+  assert.equal(await approvedMeeting(env,proposal,f.transport),'blocked');
+  assert.equal(f.calls.filter(c=>c.url.includes('/events?')).length,1);
+});
