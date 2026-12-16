@@ -16,7 +16,7 @@ export function verifyRollback(target, version, tree, pin) {
   if (!Object.hasOwn(targets, target) ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(version ?? "") ||
       !/^[0-9a-f]{40}$/.test(tree ?? "") ||
-      pin !== ["probe-v1", target, version, tree].join(":")) {
+      pin !== ["probe-v2", target, version, tree].join(":")) {
     throw Error("Unverified rollback target");
   }
 }
@@ -41,6 +41,10 @@ export async function preflight(environment, env, transport = fetch, expectedDig
     return b.text;
   };
   if (bindings.some(b => ["OUTREACH_TRANSPORT", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_MAILBOX_RESOURCE_ID", "CF_ACCESS_CLIENT_SECRET", "RESEND_API_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN", "PRIVATE_DISPATCH_KEY"].includes(b.name))) stop();
+  const coordinators = bindings.filter(b => b.type === "durable_object_namespace");
+  if (coordinators.length !== 1 || coordinators[0].name !== "PROBE_NONCES" ||
+      coordinators[0].class_name !== "ProbeNonces" || coordinators[0].environment ||
+      coordinators[0].script_name !== "muffin-data-probe-nonces-" + environment) stop();
   const db = bindings.filter(b => b.type === "d1");
   if (db.length !== 1 || db[0].name !== "DB" || db[0].id !== id ||
       plain("APP_ENV") !== environment || plain("OUTREACH_SENDING_ENABLED") !== "false" ||

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import identity from "../shared/business-identity.json" with { type: "json" };
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, before, after } from "node:test";
 import { authorizeNonProductionRequest, guardNonProductionRequest } from "../worker/nonproduction-access.js";
 
 const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };
@@ -112,6 +112,53 @@ const clientId = "a".repeat(32) + ".access";
 const machineAud = "b".repeat(64);
 const machine = { ...env, NONPROD_PROBE_CLIENT_ID: clientId, NONPROD_PROBE_AUDIENCE: machineAud,
   NONPROD_PROBE_KEY: "f".repeat(64), CF_ACCESS_CLIENT_ID: clientId, CF_ACCESS_CLIENT_SECRET: "synthetic-test-secret" };
+let coordinator;
+before(async () => {
+  const {createRequire} = await import("node:module");
+  const load = createRequire(createRequire(import.meta.url).resolve("wrangler"));
+  const {Miniflare, convertV4MiniflareOptions} = load("miniflare");
+  const {build} = load("esbuild");
+  const bundle = await build({
+    stdin:{resolveDir:process.cwd(),contents:`
+      import { ProbeNonces as RealCoordinator } from "./worker/probe-nonces.js";
+      export class ProbeNonces extends RealCoordinator {
+        async fixture() {
+          const sql = this.ctx.storage.sql;
+          sql.exec("DELETE FROM claims");
+          sql.exec("INSERT INTO claims VALUES ('expired', 1)");
+          await this.alarm();
+          const pruned = sql.exec("SELECT count(*) AS n FROM claims").one().n;
+          this.ctx.storage.transactionSync(()=>{
+            for(let i=0;i<256;i++) sql.exec("INSERT INTO claims VALUES (?,?)",String(i),Math.floor(Date.now()/1000)+40);
+          });
+          return pruned;
+        }
+      }
+      export default { async fetch(req, env) {
+        const [name, args] = await req.json();
+        const stub = env.COORD.get(env.COORD.idFromName(name));
+        if (name==="capacity" && !args.length) return Response.json(await stub.fixture());
+        return Response.json(await stub.claim(...args));
+      }};
+    `},bundle:true,format:"esm",write:false,external:["cloudflare:workers"]
+  });
+  coordinator = new Miniflare(convertV4MiniflareOptions({
+    modules:true, script:bundle.outputFiles[0].text, compatibilityDate:"2025-09-01",
+    durableObjects:{ COORD:{className:"ProbeNonces",useSQLite:true} },
+    bindings:{PROBE_ENV:"staging"},
+  }));
+  await coordinator.ready;
+  machine.PROBE_NONCES = {
+    idFromName:name=>name,
+    get:name=>({async claim(...args) {
+      const response = await coordinator.dispatchFetch("https://fixture.invalid/", {
+        method:"POST", body:JSON.stringify([name,args])
+      });
+      return response.json();
+    }})
+  };
+});
+after(async () => coordinator?.dispose());
 const service = { type: "app", common_name: clientId, aud: [machineAud], email: undefined, sub: "" };
 const base = "https://staging.muffindata.online";
 const synthetic = probeClient("staging", machine, (url, opts) => new Request(url, opts));
@@ -183,6 +230,8 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     NONPROD_ACCESS_ISSUER:"https://white-sun-f5cf.cloudflareaccess.com",NONPROD_ACCESS_AUDIENCE:audience,
     NONPROD_PROBE_AUDIENCE:machineAud,NONPROD_PROBE_CLIENT_ID:clientId};
   const bindings = Object.entries(values).map(([name,text])=>({name,text,type:"plain_text"}));
+  bindings.push({type:"durable_object_namespace",name:"PROBE_NONCES",class_name:"ProbeNonces",
+    script_name:"muffin-data-probe-nonces-staging"});
   bindings.push({type:"d1",name:"DB",id:"ebf9714c-3ebc-4807-96fb-35c7fbf13ce7"},
     {type:"secret_text",name:"NONPROD_PROBE_KEY"},{type:"secret_text",name:"OUTREACH_STAGING_SIGNING_KEY"});
   const run = (list,c=cfg) => preflight("staging",c,async(url,init)=>{
@@ -191,6 +240,7 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     return Response.json({success:true,result:{bindings:list}});
   },createHash("sha256").update(audience).digest("hex"));
   await run(bindings);
+  await assert.rejects(run(bindings.map(b=>b.name==="PROBE_NONCES"?{...b,script_name:"muffin-data-probe-nonces-development"}:b)));
   for (const name of ["CF_ACCESS_CLIENT_SECRET","OUTREACH_TRANSPORT_KEY","HOSTINGER_MAILBOX_RESOURCE_ID"]) {
     await assert.rejects(run([...bindings,{name,type:"secret_text"}]));
   }
@@ -257,11 +307,16 @@ test("rejects non-application assertions and configuration with malformed machin
   assert.equal(await allowed(await signed({service_token_id:clientId})),true);
 });
 
-test("separate isolates do not share replay state; rotating the proof key rejects old proofs", async () => {
+test("separate verifier isolates share atomic replay claims and reject old key proofs", async () => {
   const second = await import("../worker/nonproduction-access.js?isolated-copy");
   const proof = await signed();
   assert.equal(await allowed(proof),true);
-  assert.equal(await second.authorizeNonProductionRequest(proof.clone(), machine, fetchKeys),true);
+  assert.equal(await second.authorizeNonProductionRequest(proof.clone(), machine, fetchKeys),false);
+  const concurrent = await signed();
+  const results = await Promise.all(Array.from({length:10},(_,i) => i%2
+    ? second.authorizeNonProductionRequest(concurrent.clone(),machine,fetchKeys)
+    : allowed(concurrent.clone())));
+  assert.equal(results.filter(Boolean).length,1);
   const old = await signed();
   assert.equal(await allowed(old,{...machine,NONPROD_PROBE_KEY:"e".repeat(64)}),false);
 });
@@ -311,9 +366,9 @@ test("disposable D1 validates full schema, consent guards, mail trigger drift an
 test("legacy and mismatched rollback pins fail before Wrangler runs", () => {
   const version = "01234567-1234-1234-1234-000000000000";
   const tree = "c".repeat(40);
-  const pin = "probe-v1:staging:"+version+":"+tree;
+  const pin = "probe-v2:staging:"+version+":"+tree;
   verifyRollback("staging",version,tree,pin);
-  for (const value of [undefined,"",pin.replace("v1","v0"),pin.replace("staging","development"),pin+"0"]) {
+  for (const value of [undefined,"",pin.replace("v2","v1"),pin.replace("staging","development"),pin+"0"]) {
     assert.throws(()=>verifyRollback("staging",version,tree,value));
   }
   assert.throws(()=>verifyRollback("staging",version,"f".repeat(40),pin));
@@ -326,4 +381,71 @@ test("stacked CI has no deployment environment, secret references or persisted c
   assert.match(workflow,/permissions:\s+contents: read\s+concurrency:/);
   assert.match(workflow,/persist-credentials: false/);
   assert.doesNotMatch(workflow,/pull_request_target|environment:|secrets\b|id-token:|deploy\b|upload-artifact/);
+});
+
+test("missing, unavailable, ambiguous or timed-out coordination fails closed with no credential exposure", async () => {
+  const req = await signed();
+  const ns = claim => ({idFromName:name=>name,get:()=>({claim})});
+  for (const binding of [undefined, {}, ns(()=>{throw Error("sensitive fixture");}),ns(()=>1),ns(()=>new Promise(()=>{}))]) {
+    const denied = await guardNonProductionRequest(req.clone(),{...machine,PROBE_NONCES:binding},fetchKeys);
+    assert.equal(denied.status,401);
+    assert.equal(await denied.text(),"");
+  }
+  let captured;
+  assert.equal(await allowed(req,{...machine,PROBE_NONCES:ns((...args)=>{captured=args;return false;})}),false);
+  assert.equal(captured.length,3);
+  assert.equal(captured[0],"staging");
+  assert.match(captured[1],/^[a-f0-9]{64}$/);
+  assert.ok(Number.isSafeInteger(captured[2]));
+  const src = readFileSync(new URL("../worker/probe-nonces.js",import.meta.url),"utf8");
+  assert.doesNotMatch(src,/console\.|JWT|signature|email|secret/i);
+});
+
+test("coordinator rejects wrong environment, stale or future timestamps and malformed digests",async()=>{
+  const stub = machine.PROBE_NONCES.get("test-time");
+  const now = Math.floor(Date.now()/1000);
+  const digest = "1".repeat(64);
+  for (const args of [["development",digest,now],["production",digest,now],["staging",digest,now-31],
+      ["staging",digest,now+60],["staging","invalid",now]]) assert.equal(await stub.claim(...args),false);
+  assert.equal(await stub.claim("staging",digest,now),true);
+  assert.equal(await stub.claim("staging",digest,now),false);
+});
+
+test("two workerd verifiers race the same signed proof against one SQLite object",async()=>{
+  const {createRequire} = await import("node:module");
+  const load = createRequire(createRequire(import.meta.url).resolve("wrangler"));
+  const {Miniflare,convertV4MiniflareOptions} = load("miniflare");
+  async function bundle(contents) {
+    return (await load("esbuild").build({stdin:{resolveDir:process.cwd(),contents},
+      bundle:true,format:"esm",external:["cloudflare:workers"],write:false})).outputFiles[0].text;
+  }
+  const script = await bundle(`
+    import {authorizeNonProductionRequest} from "./worker/nonproduction-access.js";
+    const keys = async () => Response.json({keys:[${JSON.stringify({...jwk,alg:"RS256",kid:"test-key"})}]});
+    export default {async fetch(req,env) {
+      return new Response(null,{status:await authorizeNonProductionRequest(req,env,keys)?204:401});
+    }};
+  `);
+  const common = {modules:true,compatibilityDate:"2025-09-01"};
+  const runtime = new Miniflare(convertV4MiniflareOptions({workers:[
+    ...["left","right"].map(name=>({...common,name,script,
+      bindings:{...env,NONPROD_PROBE_CLIENT_ID:clientId,NONPROD_PROBE_AUDIENCE:machineAud,NONPROD_PROBE_KEY:machine.NONPROD_PROBE_KEY},
+      durableObjects:{PROBE_NONCES:{className:"ProbeNonces",scriptName:"authority",useSQLite:true}}})),
+    {...common,name:"authority",bindings:{PROBE_ENV:"staging"},
+      durableObjects:{SELF:{className:"ProbeNonces",useSQLite:true}},
+      script:await bundle('export {default, ProbeNonces} from "./worker/probe-nonces.js"')}
+  ]}));
+  try {
+    const workers = await Promise.all(["left","right"].map(name=>runtime.getWorker(name)));
+    const req = await signed();
+    const send = async w=>(await w.fetch(req.url,{headers:Object.fromEntries(req.headers)})).status;
+    assert.deepEqual((await Promise.all(workers.map(send))).sort(),[204,401]);
+    assert.deepEqual(await Promise.all(workers.map(send)),[401,401]);
+  } finally {await runtime.dispose();}
+});
+
+test("alarm prunes expired digests and a full coordinator denies without evicting active claims",async()=>{
+  const stub = machine.PROBE_NONCES.get("capacity");
+  assert.equal(await stub.claim(),0);
+  assert.equal(await stub.claim("staging","f".repeat(64),Math.floor(Date.now()/1000)),false);
 });

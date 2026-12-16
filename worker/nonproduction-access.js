@@ -71,9 +71,7 @@ export async function authorizeNonProductionRequest(request, env, fetchKeys = gl
   }
 }
 
-// A bounded isolate-local replay filter. Every request also needs edge Service Auth.
-// This cache cannot provide cross-isolate single use. Never authorize writes here.
-const seen = new Map();
+// Every isolate must obtain the same atomic claim. No local fallback.
 async function verifyProbe(request, env) {
   const proof = request.headers.get("x-muffin-probe") ?? "";
   const key = env.NONPROD_PROBE_KEY;
@@ -86,10 +84,22 @@ async function verifyProbe(request, env) {
   const input = ["muffin-probe-v1", request.url, stamp, nonce,
     request.headers.get("x-muffin-staging-expires") ?? "", request.headers.get("x-muffin-staging-signature") ?? ""].join("\n");
   if (!await crypto.subtle.verify("HMAC", hmac, Uint8Array.from(mac.match(/../g), v => parseInt(v, 16)), bytes.encode(input))) return false;
-  for (const [id, until] of seen) if (until < now) seen.delete(id);
-  if (seen.has(nonce) || seen.size >= 2048) return false;
-  seen.set(nonce, +stamp + 30);
-  return true;
+  const namespace = env.PROBE_NONCES;
+  if (!namespace) return false;
+  const data = bytes.encode(["probe-v1", env.APP_ENV, env.NONPROD_PROBE_CLIENT_ID, nonce].join("\n"));
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+  const stub = namespace.get(namespace.idFromName("muffin-probes:" + env.APP_ENV));
+  let timer;
+  try {
+    const result = await Promise.race([
+      stub.claim(env.APP_ENV, digest, Number(stamp)),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), 1500); }),
+    ]);
+    return result === true && Math.floor(Date.now() / 1000) <= Number(stamp) + 30;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function guardNonProductionRequest(request, env, fetchKeys = globalThis.fetch) {

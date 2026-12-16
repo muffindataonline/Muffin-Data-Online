@@ -91,6 +91,7 @@ before(async () => {
     stdin: {
       resolveDir: cwd, loader: "js",
       contents: `
+        export { ProbeNonces } from './worker/probe-nonces.js';
         import { runReply, authorizePost } from './worker/controlled-reply.js';
         import worker from './worker/index.js';
         import { dispatchOutreach, handleInternalRequest } from './worker/internal-routes.js';
@@ -178,7 +179,9 @@ before(async () => {
     script: bundled.outputFiles[0].text,
     compatibilityDate: "2025-09-01",
     d1Databases: { DB: "synthetic-test-db", RESTORE: "synthetic-restore-db" },
+    durableObjects: { PROBE_NONCES: { className: "ProbeNonces", useSQLite: true } },
     bindings: {
+      PROBE_ENV: "staging",
       APP_ENV: "production", RESEND_API_KEY: "test-only-value",
       MAIL_FROM: "sender@example.test", MAIL_TO: "team@example.test",
       OUTREACH_GOVERNANCE_ENABLED: "true", OUTREACH_SENDING_ENABLED: "true",
