@@ -11,11 +11,11 @@ const audience = "nonproduction-test-audience";
 const email = "operator@example.test";
 const env = { APP_ENV: "staging", NONPROD_ACCESS_ISSUER: issuer, NONPROD_ACCESS_AUDIENCE: audience, NONPROD_ACCESS_EMAILS: email };
 
-async function makeToken({ alg = "RS256", claims = {} } = {}) {
-  const header = part({ alg, kid: "test-key" });
+async function makeToken({ alg = "RS256", claims = {}, kid = "test-key", signingKey = keyPair.privateKey } = {}) {
+  const header = part({ alg, kid });
   const payload = part({ iss: issuer, aud: [audience], sub: "synthetic-operator", email, exp: Math.floor(Date.now() / 1000) + 120, ...claims });
   const input = `${header}.${payload}`;
-  const signature = await crypto.subtle.sign(algorithm, keyPair.privateKey, Buffer.from(input));
+  const signature = await crypto.subtle.sign(algorithm, signingKey, Buffer.from(input));
   return `${input}.${Buffer.from(signature).toString("base64url")}`;
 }
 
@@ -46,6 +46,22 @@ test("rejects missing, malformed and non-RS256 assertions", async () => {
   assert.equal(await authorizeNonProductionRequest(request(null), env, fetchKeys), false);
   assert.equal(await authorizeNonProductionRequest(request("not.a.jwt"), env, fetchKeys), false);
   assert.equal(await authorizeNonProductionRequest(request(await makeToken({ alg: "HS256" })), env, fetchKeys), false);
+});
+
+test("rejects a validly shaped assertion with an invalid signature", async () => {
+  const attacker = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+  assert.equal(await authorizeNonProductionRequest(request(await makeToken({ signingKey: attacker.privateKey })), env, fetchKeys), false);
+});
+
+test("accepts a rotated signing key after resolving the new key id", async () => {
+  const rotatedPair = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
+  const rotatedJwk = await crypto.subtle.exportKey("jwk", rotatedPair.publicKey);
+  const rotatedFetch = async (url, options) => {
+    assert.equal(url, issuer + "/cdn-cgi/access/certs");
+    assert.equal(options.redirect, "manual");
+    return Response.json({ keys: [{ ...rotatedJwk, alg: "RS256", kid: "rotated-key" }] });
+  };
+  assert.equal(await authorizeNonProductionRequest(request(await makeToken({ kid: "rotated-key", signingKey: rotatedPair.privateKey })), env, rotatedFetch), true);
 });
 
 test("rejects wrong issuer, audience, identity, not-before and expired claims", async () => {

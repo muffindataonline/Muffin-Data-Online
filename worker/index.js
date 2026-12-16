@@ -263,7 +263,7 @@ export default {
 
     // Dev/staging hosts are private even if a Cloudflare Access policy is missing.
     // Missing audience/issuer/allowlist configuration fails closed in the verifier.
-    const accessDenied = await guardNonProductionRequest(req, env);
+    const accessDenied = await guardNonProductionRequest(req, env, fetch);
     if (accessDenied) return accessDenied;
 
     // https only, on the test site's own host.
