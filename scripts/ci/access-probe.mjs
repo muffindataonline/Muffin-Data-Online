@@ -13,7 +13,7 @@ export function probeClient(environment, env = process.env, transport = fetch) {
     if (!paths.some(path => url === base + path)) throw Error("Invalid probe target");
     const stamp = String(Math.floor(Date.now()/1000));
     const nonce = randomBytes(16).toString("hex");
-    const proof = createHmac("sha256", key).update(["muffin-probe-v1", url, stamp, nonce,
+    const proof = createHmac("sha256", key).update(["muffin-probe-v2", id, url, stamp, nonce,
       headers["x-muffin-staging-expires"] ?? "", headers["x-muffin-staging-signature"] ?? ""].join("\n")).digest("hex");
     return transport(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(10000),
       headers: { ...headers, "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret,

@@ -16,7 +16,7 @@ export function verifyRollback(target, version, tree, pin) {
   if (!Object.hasOwn(targets, target) ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(version ?? "") ||
       !/^[0-9a-f]{40}$/.test(tree ?? "") ||
-      pin !== ["probe-v3", target, version, tree].join(":")) {
+      pin !== ["probe-v4", target, version, tree].join(":")) {
     throw Error("Unverified rollback target");
   }
 }

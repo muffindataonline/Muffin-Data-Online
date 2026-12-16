@@ -369,9 +369,9 @@ test("disposable D1 validates full schema, consent guards, mail trigger drift an
 test("legacy and mismatched rollback pins fail before Wrangler runs", () => {
   const version = "01234567-1234-1234-1234-000000000000";
   const tree = "c".repeat(40);
-  const pin = "probe-v3:staging:"+version+":"+tree;
+  const pin = "probe-v4:staging:"+version+":"+tree;
   verifyRollback("staging",version,tree,pin);
-  for (const value of [undefined,"",pin.replace("v3","v2"),pin.replace("v3","v1"),pin.replace("staging","development"),pin+"0"]) {
+  for (const value of [undefined,"",...["v1","v2","v3"].map(old=>pin.replace("v4",old)),pin.replace("staging","development"),pin+"0"]) {
     assert.throws(()=>verifyRollback("staging",version,tree,value));
   }
   assert.throws(()=>verifyRollback("staging",version,"f".repeat(40),pin));
@@ -476,4 +476,20 @@ test("lost reply after an atomic commit cannot be retried, even with the same pr
   assert.equal(consumed,true);
   const second=await import("../worker/nonproduction-access.js?after-lost-response");
   assert.equal(await second.authorizeNonProductionRequest(proof.clone(),machine,fetchKeys),false);
+});
+
+test("client rotation rejects old proofs even when the HMAC key has not changed",async()=>{
+  const proof=await signed();
+  assert.equal(await allowed(proof),true);
+  const nextId="7".repeat(32)+".access";
+  assert.notEqual(nextId,clientId);
+  const next={...machine,CF_ACCESS_CLIENT_ID:nextId,NONPROD_PROBE_CLIENT_ID:nextId};
+  const jwt=await makeToken({claims:{...service,common_name:nextId}});
+  const client=probeClient("staging",next,(url,opts)=>new Request(url,opts));
+  const fresh=await client.get(base+"/api/health");
+  fresh.headers.set("cf-access-jwt-assertion",jwt);
+  const stale=fresh.clone();
+  stale.headers.set("x-muffin-probe",proof.headers.get("x-muffin-probe"));
+  assert.equal(await allowed(stale,next),false);
+  assert.equal(await allowed(fresh,next),true);
 });

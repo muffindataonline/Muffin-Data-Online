@@ -81,7 +81,7 @@ async function verifyProbe(request, env) {
   if (+stamp > now + 5 || now - +stamp > 30) return false;
   const bytes = new TextEncoder();
   const hmac = await crypto.subtle.importKey("raw", bytes.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const input = ["muffin-probe-v1", request.url, stamp, nonce,
+  const input = ["muffin-probe-v2", env.NONPROD_PROBE_CLIENT_ID, request.url, stamp, nonce,
     request.headers.get("x-muffin-staging-expires") ?? "", request.headers.get("x-muffin-staging-signature") ?? ""].join("\n");
   if (!await crypto.subtle.verify("HMAC", hmac, Uint8Array.from(mac.match(/../g), v => parseInt(v, 16)), bytes.encode(input))) return false;
   const namespace = env.PROBE_NONCES;
