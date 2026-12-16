@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import worker from "../worker/index.js";
+import actualWorker from "../worker/index.js";
 import { ShimD1 } from "./d1-shim.mjs";
 import { base, fixtures } from "./submission-fixtures.js";
+import { accessFetch, accessTestBindings, withAccessAssertion } from "./access-fixture.mjs";
+
+const worker = { fetch: async (request, env) => actualWorker.fetch(await withAccessAssertion(request), env) };
 
 const migrations = ["0001_init.sql", "0002_contact.sql", "0003_quotes.sql", "0004_submissions.sql"];
 const migrate = (name) => readFileSync(new URL("../migrations/" + name, import.meta.url), "utf8");
@@ -13,7 +16,7 @@ beforeEach(() => {
   db = new ShimD1();
   for (const name of migrations) db.exec(migrate(name));
   network = vi.fn(() => { throw new Error("Test attempted network egress"); });
-  vi.stubGlobal("fetch", network);
+  vi.stubGlobal("fetch", accessFetch(network));
 });
 afterEach(() => {
   db.close();
@@ -32,7 +35,7 @@ describe("isolated development and staging forms", () => {
   for (const [environment, host] of [["development", "dev.muffindata.online"], ["staging", "staging.muffindata.online"]]) {
     for (const [kind, values] of Object.entries(fixtures)) {
       it(environment + " stores " + kind + " without email even with a configured key", async () => {
-        const env = { DB: db, APP_ENV: environment, RESEND_API_KEY: "synthetic-test-value", MAIL_FROM: "sender@example.test", MAIL_TO: "team@example.test" };
+        const env = { DB: db, ...accessTestBindings, APP_ENV: environment, RESEND_API_KEY: "synthetic-test-value", MAIL_FROM: "sender@example.test", MAIL_TO: "team@example.test" };
         const response = await worker.fetch(request("/api/submissions/" + kind, host, { ...base, ...values }), env);
         expect(response.status).toBe(201);
         expect(await response.json()).toMatchObject({ ok: true, emailed: false });
@@ -43,7 +46,7 @@ describe("isolated development and staging forms", () => {
   }
 
   it("accepts exactly six concurrent submissions per hashed IP", async () => {
-    const env = { DB: db, APP_ENV: "staging" };
+    const env = { DB: db, ...accessTestBindings, APP_ENV: "staging" };
     const requests = Array.from({ length: 12 }, (_, i) => worker.fetch(request("/api/submissions/contact", "staging.muffindata.online", {
       ...base, ...fixtures.contact, message: `Isolated synthetic submission ${i}.`,
     }), env));
@@ -55,7 +58,7 @@ describe("isolated development and staging forms", () => {
   });
 
   it("keeps all four legacy endpoints retired and the health endpoint available", async () => {
-    const env = { DB: db, APP_ENV: "staging" };
+    const env = { DB: db, ...accessTestBindings, APP_ENV: "staging" };
     const host = "staging.muffindata.online";
     for (const route of ["quotes", "referrals", "contact", "calculator"]) {
       expect((await worker.fetch(request("/api/" + route, host, {}), env)).status).toBe(410);
@@ -83,7 +86,7 @@ describe("governance Worker wiring", () => {
   });
 
   it("applies and rolls back the new schema over the real repository migrations", async () => {
-    const deployed = await worker.fetch(request("/api/submissions/contact", "staging.muffindata.online", { ...base, ...fixtures.contact }), { DB: db, APP_ENV: "staging" });
+    const deployed = await worker.fetch(request("/api/submissions/contact", "staging.muffindata.online", { ...base, ...fixtures.contact }), { DB: db, ...accessTestBindings, APP_ENV: "staging" });
     expect(deployed.status).toBe(201);
     db.exec("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT UNIQUE)");
     const track = db.prepare("INSERT INTO d1_migrations(name) VALUES (?1)");
