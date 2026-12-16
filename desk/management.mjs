@@ -13,25 +13,21 @@ const folder = name => typeof name === 'string' && /^Desk-[A-Za-z0-9-]{1,40}$/.t
 const exact = (o, keys) => Object.keys(o).sort().join('|') === keys.split(' ').sort().join('|');
 function plan(o) {
   if (!o || Object.getPrototypeOf(o) !== Object.prototype) return;
+  // Hostinger's supported draft API accepts only subject and text. Until an
+  // adapter preserves and verifies RFC threading headers, do not create a
+  // standalone draft that could appear to answer an existing conversation.
+  if (['draft','newDraft','editDraft'].includes(o.action)) return;
   if (o.action === 'folder' && exact(o,'action name') && folder(o.name))
     return ['/folders', {name:o.name}, 201];
-  const freshEdit=o.action==='editDraft' && exact(o,'action subject text draftUid priorHash');
-  const newDraft=(o.action==='newDraft' && exact(o,'action subject text')) || freshEdit;
-  if (!newDraft && ((o.folder !== 'INBOX' && !(typeof o.folder==='string' && /^INBOX\.Desk-[A-Za-z0-9-]{1,40}$/.test(o.folder) && ['move','flag'].includes(o.action))) || !Number.isSafeInteger(o.uid) || o.uid < 1 ||
+  if ((o.folder !== 'INBOX' && !(typeof o.folder==='string' && /^INBOX\.Desk-[A-Za-z0-9-]{1,40}$/.test(o.folder) && ['move','flag'].includes(o.action))) || !Number.isSafeInteger(o.uid) || o.uid < 1 ||
       o.uid > 4294967295 || o.uid === 54 || typeof o.messageId !== 'string' ||
-      !/^<[^<>\s@]+@[^<>\s@]+>$/.test(o.messageId))) return;
+      !/^<[^<>\s@]+@[^<>\s@]+>$/.test(o.messageId)) return;
   if (o.action==='requestReview' && o.folder==='INBOX' &&
       exact(o,'action folder uid messageId draftUid priorHash consentHash basisHash') &&
       Number.isSafeInteger(o.draftUid) && o.draftUid>0 && o.draftUid<=4294967295 &&
       [o.priorHash,o.consentHash,o.basisHash].every(h=>typeof h==='string' && /^[a-f0-9]{64}$/.test(h)) &&
       o.consentHash!==o.basisHash)
     return ['review-only',{draft:o.draftUid,consent:o.consentHash,basis:o.basisHash}];
-  const editing = o.action==='editDraft' && (freshEdit || exact(o,'action folder uid messageId subject text draftUid priorHash')) &&
-      Number.isSafeInteger(o.draftUid) && o.draftUid>0 && /^[a-f0-9]{64}$/.test(o.priorHash);
-  if (((newDraft && !freshEdit) || editing || (o.action === 'draft' && exact(o,'action folder uid messageId subject text'))) &&
-      typeof o.subject === 'string' && /^[^\r\n\0]{1,160}$/.test(o.subject) &&
-      typeof o.text === 'string' && o.text.trim() && o.text.length <= 4000 && !o.text.includes('\0'))
-    return [editing?'/drafts/'+o.draftUid:'/drafts', {subject:o.subject,text:o.text}, editing?200:201]; // no recipients or send
   const path = '/folders/'+encodeURIComponent(o.folder)+'/messages';
   if (o.action === 'move' && exact(o,'action folder uid messageId target') && (folder(o.target) || o.target==='INBOX') && (o.target==='INBOX'?'INBOX':'INBOX.'+o.target)!==o.folder)
     return [path+'/'+o.uid+'/move',{targetFolder:o.target==='INBOX'?'INBOX':'INBOX.'+o.target},204];
@@ -76,7 +72,7 @@ export async function manage(deps, assertion, operation, approval) {
       const thread = inspect(o.folder,o.uid);
       if (thread.state !== 'linked_only' ||
           !thread.nodes.some(n=>n.path===o.folder && n.uid===o.uid && n.id===o.messageId) ||
-          ((review||['draft','editDraft'].includes(o.action)) && thread.sent>0)) return 'denied';
+          (review && thread.sent>0)) return 'denied';
       const msg = (await provider.get(base+'/folders/'+encodeURIComponent(o.folder)+'/messages/'+o.uid))?.data;
       if (msg?.uid !== o.uid || msg.path !== o.folder || msg.messageId !== o.messageId) return 'denied';
       if(review){
@@ -96,7 +92,7 @@ export async function manage(deps, assertion, operation, approval) {
         req[1].subject='Re: '+msg.subject.replace(/^(?:re:\s*)+/i,'');
       }
       }
-      if(o.action==='editDraft'||review){
+      if(review){
         const prior=inspect('INBOX.Drafts',o.draftUid);
         if(prior.state!=='linked_only'||prior.nodes.length!==1 ||
            !await ledger.owns(principal.sub,o.draftUid,o.priorHash,o.messageId||null))return 'denied';
@@ -118,17 +114,9 @@ export async function manage(deps, assertion, operation, approval) {
       await ledger.finish(claim.id,'held');
       return {state:'held_for_review',authorized:false};
     }
-    const write=o.action==='editDraft'?provider.put:provider.post;
-    const response = await write(base+suffix,body,{redirect:'error',retries:0});
+    const response = await provider.post(base+suffix,body,{redirect:'error',retries:0});
     const state = response?.status === expected ? 'submitted' : 'held';
-    if (state==='submitted' && suffix.startsWith('/drafts')) {
-      if(response.data?.folder!=='INBOX.Drafts')throw Error('unconfirmed');
-      const copy=await draftCopy(provider,base,response.data.uid);
-      if(copy.text!==body.text.replace(/\r\n/g,'\n')||copy.subject!==body.subject) throw Error('mismatch');
-      const receipt={uid:copy.uid,hash:sha(copy),source:sha(o.messageId||null)};
-      await ledger.finish(claim.id,state,receipt);
-      if(deps.returnReceipt===true) return {state:'verified',draftUid:receipt.uid,priorHash:receipt.hash};
-    } else await ledger.finish(claim.id,state);
+    await ledger.finish(claim.id,state);
     return state;
   } catch {
     if (claim?.id) {
