@@ -33,7 +33,7 @@ export async function preflight(environment, env, transport = fetch, expectedDig
   if (!response.ok) stop();
   const data = await response.json();
   const bindings = data.result?.bindings;
-  if (!data.success || !Array.isArray(bindings) || new Set(bindings.map(b => b.name)).size !== bindings.length) stop();
+  if (data.success !== true || !Array.isArray(bindings) || new Set(bindings.map(b => b.name)).size !== bindings.length) stop();
   const map = new Map(bindings.map(b => [b.name, b]));
   const plain = name => {
     const b = map.get(name);
@@ -41,6 +41,10 @@ export async function preflight(environment, env, transport = fetch, expectedDig
     return b.text;
   };
   if (bindings.some(b => ["OUTREACH_TRANSPORT", "OUTREACH_TRANSPORT_KEY", "HOSTINGER_MAILBOX_RESOURCE_ID", "CF_ACCESS_CLIENT_SECRET", "RESEND_API_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN", "PRIVATE_DISPATCH_KEY"].includes(b.name))) stop();
+  // Optional flags preserved by Wrangler must be explicitly off when present.
+  for (const name of ["OUTREACH_ADAPTER_ENABLED", "OUTREACH_ADAPTER_READ_ENABLED", "MONITOR_ENABLED", "DISPATCH_ENABLED"]) {
+    if (map.has(name) && plain(name) !== "false") stop();
+  }
   const coordinators = bindings.filter(b => b.type === "durable_object_namespace");
   if (coordinators.length !== 1 || coordinators[0].name !== "PROBE_NONCES" ||
       coordinators[0].class_name !== "ProbeNonces" || coordinators[0].environment ||

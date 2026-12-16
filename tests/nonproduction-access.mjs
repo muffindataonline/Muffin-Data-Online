@@ -242,6 +242,14 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     return Response.json({success:true,result:{bindings:list}});
   },createHash("sha256").update(audience).digest("hex"));
   await run(bindings);
+  await assert.rejects(preflight("staging",cfg,async()=>Response.json({success:"false",result:{bindings}}),
+    createHash("sha256").update(audience).digest("hex")));
+  for(const name of ["OUTREACH_ADAPTER_ENABLED","OUTREACH_ADAPTER_READ_ENABLED","MONITOR_ENABLED","DISPATCH_ENABLED"]) {
+    const flag={name,type:"plain_text",text:"false"};
+    await run([...bindings,flag]);
+    for(const bad of [{...flag,text:"true"},{...flag,type:"secret_text"},{...flag,text:""}])
+      await assert.rejects(run([...bindings,bad]));
+  }
   await assert.rejects(run(bindings,{...cfg,EXPECTED_PROBE_OBJECT_ID:"7".repeat(64)}));
   await assert.rejects(run(bindings.map(b=>b.name==="PROBE_NONCES"?{...b,script_name:"muffin-data-probe-nonces-development"}:b)));
   for (const name of ["CF_ACCESS_CLIENT_SECRET","OUTREACH_TRANSPORT_KEY","HOSTINGER_MAILBOX_RESOURCE_ID"]) {
