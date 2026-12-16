@@ -1,3 +1,4 @@
+import { probeClient } from "./access-probe.mjs";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -24,6 +25,7 @@ export async function checkStagingEmailDesk(key, request = fetch) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await checkStagingEmailDesk(process.env.OUTREACH_STAGING_SIGNING_KEY);
+  try { await checkStagingEmailDesk(process.env.OUTREACH_STAGING_SIGNING_KEY, probeClient("staging").get); }
+  catch { console.error("Protected staging status probe failed"); process.exit(1); }
   console.log("Staging status: unsigned HTTP 401, signed HTTP 200, sending disabled.");
 }

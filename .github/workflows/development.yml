@@ -107,11 +107,18 @@ jobs:
           SHA256: ${{ steps.verify.outputs.sha256 }}
           COMMIT: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
+          PROBE_TARGET: ${{ vars.PROBE_TARGET }}
+          EXPECTED_PROBE_AUD: ${{ secrets.EXPECTED_PROBE_AUD }}
+          EXPECTED_ACCESS_EMAIL: ${{ secrets.EXPECTED_ACCESS_EMAIL }}
         run: bash scripts/ci/deploy.sh development
       - name: Smoke test https://dev.muffindata.online
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
         run: bash scripts/ci/smoke-test.sh development "${{ needs.build.outputs.tree }}"
       - name: Record development deployment
         run: |

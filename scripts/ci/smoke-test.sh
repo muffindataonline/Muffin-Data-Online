@@ -2,7 +2,6 @@
 # Smoke-tests a deployed environment and confirms it serves the expected release.
 # Read-only in production: it never submits a form there.
 # Usage: scripts/ci/smoke-test.sh <development|staging|production> <expected tree sha>
-# Optional: CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET if dev/staging sit behind Cloudflare Access.
 set -euo pipefail
 
 ENV_NAME="${1:?environment}"; TREE="${2:?expected tree}"
@@ -14,8 +13,8 @@ case "$ENV_NAME" in
 esac
 BASE="https://$HOST"
 H=(-H "User-Agent: muffin-data-ci-smoke-test")
-if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] && [ "$ENV_NAME" != production ]; then
-  H+=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
+if [ "$ENV_NAME" != production ]; then
+  exec node scripts/ci/access-probe.mjs "$ENV_NAME" "$TREE"
 fi
 fail() { echo "::error::[$ENV_NAME] $*"; exit 1; }
 get() { curl -sS --max-time 20 "${H[@]}" "$@"; }
@@ -51,20 +50,5 @@ if [ "$ENV_NAME" = production ]; then
     [ "$loc" = "301 https://www.muffindata.online/about" ] || fail "$u should 301 to https://www.muffindata.online/about (got: $loc)"
   done
   echo "✓ canonical redirects, robots.txt and indexing intact"
-else
-  grep -qi '^x-robots-tag: noindex' <<<"$HEADERS" || fail "missing X-Robots-Tag: noindex"
-  grep -q '^Disallow: /$' <<<"$ROBOTS" || fail "robots.txt must disallow all crawling"
-  grep -qi "^x-muffindata-env: $ENV_NAME" <<<"$HEADERS" || fail "wrong environment header"
-  grep -qi '^location: https://www.muffindata.online' <<<"$HEADERS" && fail "redirects to production"
-  # Safe here: stored in this environment's own database, never emailed.
-  smoke_id="${GITHUB_RUN_ID:-$(date +%s)}-${GITHUB_RUN_ATTEMPT:-$RANDOM}"
-  [[ "$smoke_id" =~ ^[0-9]+-[0-9]+$ ]] || fail "invalid synthetic smoke run identity"
-  smoke_payload="$(jq -cn --arg email "ci-smoke-$smoke_id@example.com" \
-    '{fullName:"CI smoke test",email:$email,topic:"Data partnership",message:"Automated pipeline smoke test. Please ignore.",consent:true}')"
-  out="$(curl -sS --max-time 20 "${H[@]}" -H "Origin: $BASE" -H "Content-Type: application/json" \
-    -d "$smoke_payload" "$BASE/api/submissions/contact")"
-  [ "$(jq -r .ok <<<"$out")" = true ] || fail "test submission failed (is the D1 database migrated?): $out"
-  [ "$(jq -r .emailed <<<"$out")" = false ] || fail "test environment sent an email: $out"
-  echo "✓ noindex, robots, no production redirect, form stored without email"
 fi
 echo "✓ smoke tests passed for $BASE"

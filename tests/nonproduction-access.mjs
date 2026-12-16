@@ -1,3 +1,8 @@
+import { probeClient, smoke } from "../scripts/ci/access-probe.mjs";
+import { preflight } from "../scripts/ci/probe-bindings.mjs";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import identity from "../shared/business-identity.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { authorizeNonProductionRequest, guardNonProductionRequest } from "../worker/nonproduction-access.js";
@@ -101,4 +106,140 @@ test("public production hosts do not fetch Access keys", async () => {
   for (const host of ["www.muffindata.online", "muffindata.online"]) {
     assert.equal(await authorizeNonProductionRequest(new Request("https://" + host), { APP_ENV: "production" }, async () => { throw new Error("must not fetch"); }), true);
   }
+});
+
+const clientId = "a".repeat(32) + ".access";
+const machineAud = "b".repeat(64);
+const machine = { ...env, NONPROD_PROBE_CLIENT_ID: clientId, NONPROD_PROBE_AUDIENCE: machineAud,
+  NONPROD_PROBE_KEY: "f".repeat(64), CF_ACCESS_CLIENT_ID: clientId, CF_ACCESS_CLIENT_SECRET: "synthetic-test-secret" };
+const service = { type: "app", common_name: clientId, aud: [machineAud], email: undefined, sub: "" };
+const base = "https://staging.muffindata.online";
+const synthetic = probeClient("staging", machine, (url, opts) => new Request(url, opts));
+async function signed(claims = {}, path = "/api/health") {
+  const req = await synthetic.get(base + path);
+  req.headers.set("cf-access-jwt-assertion", await makeToken({ claims: { ...service, ...claims } }));
+  return req;
+}
+const allowed = (req, config = machine) => authorizeNonProductionRequest(req, config, fetchKeys);
+
+test("service JWT plus proof allows one GET and rejects concurrent replay", async () => {
+  const req = await signed();
+  assert.deepEqual((await Promise.all([allowed(req), allowed(req.clone())])).sort(), [false, true]);
+  assert.equal(await allowed(await signed({}, "/release.json")), true);
+});
+test("revoked client, wrong audience, expired service, mixed human identity or missing proof deny", async () => {
+  for (const claims of [{ common_name: "revoked" }, { aud: [audience] }, { aud: [machineAud, audience] },
+      { email }, { sub: "user" }, { exp: 0 }, { type: "org" }]) assert.equal(await allowed(await signed(claims)), false);
+  const req = await signed();
+  for (const field of ["NONPROD_PROBE_CLIENT_ID","NONPROD_PROBE_KEY","NONPROD_PROBE_AUDIENCE"]) {
+    assert.equal(await allowed(req, { ...machine, [field]: undefined }), false);
+  }
+  assert.equal(await allowed(req, { ...machine, NONPROD_PROBE_CLIENT_ID: "c".repeat(32)+".access" }), false);
+  req.headers.delete("x-muffin-probe");
+  assert.equal(await allowed(req), false);
+});
+test("service tokens cannot authorize mutations, alternate hosts, customer routes or query overrides", async () => {
+  const {headers} = await signed();
+  for (const url of ["https://preview.workers.dev/api/health","https://dev.muffindata.online/api/health",
+      "http://staging.muffindata.online/api/health", base+":8443/api/health", base+"/api/health?send=1",
+      base+"/api/submissions/contact", base+"/internal/workflow/outreach/dispatch", base+"/admin",base+"/release.json"]) {
+    assert.equal(await allowed(new Request(url,{headers})), false);
+  }
+  assert.equal(await allowed(new Request(base+"/api/health",{method:"POST",headers})), false);
+  await assert.rejects(synthetic.get("https://www.muffindata.online/api/health"));
+  assert.throws(() => probeClient("production",machine));
+});
+test("anonymous or stale proof fails before read access", async t => {
+  t.mock.timers.enable({apis:["Date"],now:Date.now()});
+  const req = await signed();
+  const forged = req.clone();
+  forged.headers.delete("cf-access-jwt-assertion");
+  assert.equal(await allowed(forged), false);
+  t.mock.timers.tick(31000);
+  assert.equal(await allowed(req), false);
+});
+test("smoke checks issue exactly two isolated GETs and stop on redirect or stale release", async () => {
+  const tree = "d".repeat(40);
+  for (const stage of ["staging","development"]) {
+    const seen = [];
+    const host = stage === "staging" ? base : "https://dev.muffindata.online";
+    await smoke(stage,tree,machine,async (url,init) => {
+      assert.equal(init.method,"GET");
+      assert.equal(init.body, undefined);
+      assert.equal(init.redirect,"error");
+      seen.push(url);
+      return Response.json({tree,ok:true,service:"muffin-data"},{headers:{"x-muffindata-env":stage,"x-robots-tag":"noindex"}});
+    });
+    assert.deepEqual(seen,[host+"/release.json",host+"/api/health"]);
+  }
+  await assert.rejects(smoke("staging",tree,machine,async()=>new Response(null,{status:302})));
+  await assert.rejects(smoke("staging",tree,machine,async()=>Response.json({tree:"wrong"},{headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}})));
+});
+test("deployment preflight pins environment, account, D1, audience, identity, disabled flags and secret types", async () => {
+  const cfg = {...machine,CLOUDFLARE_ACCOUNT_ID:identity.cloudflareAccountId,CLOUDFLARE_API_TOKEN:"fixture",
+    PROBE_TARGET:"staging",EXPECTED_ACCESS_EMAIL:email,EXPECTED_PROBE_AUD:machineAud};
+  const values = {APP_ENV:"staging",OUTREACH_SENDING_ENABLED:"false",OUTREACH_GOVERNANCE_ENABLED:"false",
+    PRIVATE_DISPATCH_ENABLED:"false", PRIVATE_DISPATCH_MODE:"disabled", NONPROD_ACCESS_EMAILS:email,
+    NONPROD_ACCESS_ISSUER:"https://white-sun-f5cf.cloudflareaccess.com",NONPROD_ACCESS_AUDIENCE:audience,
+    NONPROD_PROBE_AUDIENCE:machineAud,NONPROD_PROBE_CLIENT_ID:clientId};
+  const bindings = Object.entries(values).map(([name,text])=>({name,text,type:"plain_text"}));
+  bindings.push({type:"d1",name:"DB",id:"ebf9714c-3ebc-4807-96fb-35c7fbf13ce7"},
+    {type:"secret_text",name:"NONPROD_PROBE_KEY"},{type:"secret_text",name:"OUTREACH_STAGING_SIGNING_KEY"});
+  const run = (list,c=cfg) => preflight("staging",c,async(url,init)=>{
+    assert.equal(init.method,"GET");
+    assert.ok(url.endsWith("/muffin-data-staging/settings"));
+    return Response.json({success:true,result:{bindings:list}});
+  },createHash("sha256").update(audience).digest("hex"));
+  await run(bindings);
+  for (const b of bindings) await assert.rejects(run(bindings.filter(item=>item!==b)));
+  await assert.rejects(run([...bindings,{type:"d1",name:"OTHER"}]));
+  await assert.rejects(run(bindings,{...cfg,PROBE_TARGET:"development"}));
+  await assert.rejects(run(bindings,{...cfg,CLOUDFLARE_ACCOUNT_ID:"wrong"}));
+  await assert.rejects(run(bindings.map(b=>b.name==="DB"?{...b,id:"wrong"}:b)));
+  await assert.rejects(run(bindings.map(b=>b.name==="PRIVATE_DISPATCH_ENABLED"?{...b,text:"true"}:b)));
+});
+test("deployment requires rollback evidence and contains no automatic schema changes or submission writes", () => {
+  const script = file => readFileSync(new URL("../scripts/ci/"+file,import.meta.url),"utf8");
+  const deploy = script("deploy.sh");
+  assert.doesNotMatch(deploy,/migrations (list|apply)|d1 execute/);
+  assert.match(deploy,/Missing rollback version[\s\S]*W deploy /);
+  assert.match(deploy,/--keep-vars/);
+  assert.doesNotMatch(script("verify-deployment-schema.mjs"),/\{ batch \}|INSERT INTO|CREATE TRIGGER|ALTER TABLE/);
+  assert.doesNotMatch(script("smoke-test.sh")+script("verify-staging-dispatch.sh"),/api\/submissions|-X POST|--data|W deploy /);
+});
+
+test("deployment schema inspection sends only SELECTs and stops on wrong identity, drift or nonzero writes", async () => {
+  const {spawnSync} = await import("node:child_process");
+  for (const target of ["development", "staging", "production"]) {
+    for (const scenario of ["wrong-id","drift","write","history"]) {
+      const code = `
+        import {readdirSync} from "node:fs";
+        process.argv = ["node","probe","${target}"];
+        const name = {development:"muffin-data-db-dev",staging:"muffin-data-db-staging",production:"muffin-data-db"}[process.argv[2]];
+        const mode = "${scenario}";
+        globalThis.fetch = async (url, opts) => {
+          if (opts.method === "GET") return Response.json({success:true,result:{name, uuid:mode==="wrong-id"?"wrong":url.split("/").pop()}});
+          const sql = JSON.parse(opts.body).sql;
+          if (!sql.startsWith("SELECT ") || /;./s.test(sql.trim())) process.exit(5);
+          console.log("select-only");
+          const results = sql.includes("d1_migrations") && mode!=="drift"
+            ? readdirSync("migrations").filter(n=>n.endsWith(".sql")).sort().map(name=>({name})) : [];
+          return Response.json({success:true,result:[{success:true,results,meta:{changes:0,rows_written:mode==="write"?1:0}}]});
+        };
+        await import("./scripts/ci/verify-deployment-schema.mjs");
+      `;
+      const result = spawnSync(process.execPath, ["--input-type=module","-e",code], {
+        encoding:"utf8", env:{PATH:process.env.PATH, SystemRoot:process.env.SystemRoot || "", CLOUDFLARE_ACCOUNT_ID:identity.cloudflareAccountId,CLOUDFLARE_API_TOKEN:"synthetic"}
+      });
+      const expected = scenario==="wrong-id"?0:scenario==="history" && target!=="production"?2:1;
+      assert.equal(result.stdout.split("select-only").length-1,expected,target+" "+scenario);
+      assert.equal(result.status,target==="production" && scenario==="history"?0:1);
+    }
+  }
+});
+
+test("rollback requires explicit nonproduction version and tree plus authenticated postcheck", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/rollback.yml", import.meta.url),"utf8");
+  assert.match(workflow,/probe-bindings\.mjs[\s\S]*VERSION_ID" =~ [^\n]+PREVIOUS_TREE" =~ [^\n]+exit 1[\s\S]*wrangler rollback [\s\S]*versions \| length == 1[\s\S]*access-probe\.mjs/);
+  assert.doesNotMatch(workflow,/\|\| echo/);
 });

@@ -1,0 +1,53 @@
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { probeClient } from "./access-probe.mjs";
+import identity from "../../shared/business-identity.json" with { type: "json" };
+
+const digest = value => createHash("sha256").update(value).digest("hex");
+const audienceHash = "becc39b97ba6a88519a4b9a7f2cdef5499e751d6ba127d270c5ed4ac953c6f29";
+const targets = {
+  staging: ["muffin-data-staging", "ebf9714c-3ebc-4807-96fb-35c7fbf13ce7"],
+  development: ["muffin-data-dev", "2807f35d-243a-4e3d-b32f-c879310dbd8b"],
+};
+
+export async function preflight(environment, env, transport = fetch, expectedDigest = audienceHash) {
+  const stop = () => { throw Error("Protected Worker binding verification failed"); };
+  if (!Object.hasOwn(targets, environment) || env.CLOUDFLARE_ACCOUNT_ID !== identity.cloudflareAccountId ||
+      !env.CLOUDFLARE_API_TOKEN || env.PROBE_TARGET !== environment) stop();
+  probeClient(environment, env);
+  const [worker, id] = targets[environment];
+  const response = await transport("https://api.cloudflare.com/client/v4/accounts/" + identity.cloudflareAccountId +
+    "/workers/scripts/" + worker + "/settings", { method: "GET", redirect: "error", signal: AbortSignal.timeout(10000),
+    headers: { Authorization: "Bearer " + env.CLOUDFLARE_API_TOKEN } });
+  if (!response.ok) stop();
+  const data = await response.json();
+  const bindings = data.result?.bindings;
+  if (!data.success || !Array.isArray(bindings) || new Set(bindings.map(b => b.name)).size !== bindings.length) stop();
+  const map = new Map(bindings.map(b => [b.name, b]));
+  const plain = name => {
+    const b = map.get(name);
+    if (b?.type !== "plain_text" || typeof b.text !== "string" || !b.text) stop();
+    return b.text;
+  };
+  if (bindings.some(b => ["OUTREACH_TRANSPORT", "RESEND_API_KEY", "HOSTINGER_AGENTIC_MAIL_API_TOKEN", "PRIVATE_DISPATCH_KEY"].includes(b.name))) stop();
+  const db = bindings.filter(b => b.type === "d1");
+  if (db.length !== 1 || db[0].name !== "DB" || db[0].id !== id ||
+      plain("APP_ENV") !== environment || plain("OUTREACH_SENDING_ENABLED") !== "false" ||
+      plain("OUTREACH_GOVERNANCE_ENABLED") !== "false" ||
+      (environment === "staging" && plain("PRIVATE_DISPATCH_MODE") !== "disabled") ||
+      ((environment === "staging" || map.has("PRIVATE_DISPATCH_ENABLED")) && plain("PRIVATE_DISPATCH_ENABLED") !== "false") ||
+      plain("NONPROD_ACCESS_ISSUER") !== "https://white-sun-f5cf.cloudflareaccess.com" ||
+      digest(plain("NONPROD_ACCESS_AUDIENCE")) !== expectedDigest ||
+      plain("NONPROD_ACCESS_EMAILS") !== env.EXPECTED_ACCESS_EMAIL ||
+      !/^[^@,\s*]+@[^@,\s*]+$/.test(env.EXPECTED_ACCESS_EMAIL ?? "") ||
+      plain("NONPROD_PROBE_CLIENT_ID") !== env.CF_ACCESS_CLIENT_ID ||
+      plain("NONPROD_PROBE_AUDIENCE") !== env.EXPECTED_PROBE_AUD ||
+      !/^[a-f0-9]{64}$/.test(env.EXPECTED_PROBE_AUD ?? "") || digest(env.EXPECTED_PROBE_AUD) === expectedDigest ||
+      map.get("NONPROD_PROBE_KEY")?.type !== "secret_text" ||
+      (environment === "staging" && map.get("OUTREACH_STAGING_SIGNING_KEY")?.type !== "secret_text")) stop();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try { await preflight(process.argv[2], process.env); }
+  catch { console.error("Worker bindings absent, inaccessible or inconsistent"); process.exitCode = 1; }
+}
