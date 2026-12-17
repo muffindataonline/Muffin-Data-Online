@@ -73,3 +73,34 @@ In a controlled account, test service-token revocation with fresh and previously
 ## Machine identity rotation
 
 The signed muffin-probe-v2 input includes the exact configured service client ID that the Worker checks against the signed Access assertion. Changing only a client ID must invalidate previous proofs even if the signing key has not changed. Never trust a client-supplied identity header. Upgrade the CI signer and verifier together. Do not accept the previous format or pin a legacy recovery version. Pause issuers and drain outstanding probes for at least 60 seconds during rotation. Confirm an old proof is rejected under the new identity and a newly signed proof succeeds only once. Provider revocation must also be independently tested.
+
+
+## PR #70 deployment preflight — implementation requirements
+
+This section describes the code gate added on the PR #70 branch. It does not authorize changing Cloudflare, GitHub settings, or deploying.
+
+Before either nonproduction deployment, the workflow and `scripts/ci/deploy.sh` require both a read-only Cloudflare Worker-settings check and a real authenticated HTTPS GET to that environment's existing `/api/health` endpoint. The HTTP check uses the configured Access service-token headers and signed probe proof, refuses redirects, and accepts only HTTP 200 with the expected environment header, noindex response, JSON content type, and the exact health response shape. It performs no form, D1, CRM, mail, calendar, dispatch, or other business operation. A Cloudflare login page, 401/403, unexpected status/body, or missing credential fails before `wrangler deploy`.
+
+The existing shared Access application covers both development and staging and has a human email-only Allow rule. **Do not add a Service Auth policy to that shared application and do not reuse the production Email Desk service token.** Live automation preflight remains blocked until the Access owner establishes separately scoped, environment-specific machine authentication without broadening either hostname. A suitable design is to preserve founder human access and create separate exact-host/path applications for only the required machine GET endpoints, with Development credentials restricted to Development and Staging credentials restricted to Staging. Confirm Cloudflare's effective path precedence and that neither identity receives access to the other environment or business routes before using it.
+
+### GitHub environment configuration (names only)
+
+Configure each GitHub Environment independently; do not put these credentials at repository scope.
+
+**Development environment secrets:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, `NONPROD_PROBE_KEY`, `EXPECTED_ACCESS_EMAIL`, `EXPECTED_PROBE_AUD`.
+
+**Development environment variables:** `PROBE_TARGET`, `EXPECTED_PROBE_OBJECT_ID`, `DEVELOPMENT_ACCESS_AUDIENCE_SHA256`, `STAGING_ACCESS_AUDIENCE_SHA256`.
+
+**Staging environment secrets:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, `NONPROD_PROBE_KEY`, `EXPECTED_ACCESS_EMAIL`, `EXPECTED_PROBE_AUD`, and the existing `OUTREACH_STAGING_SIGNING_KEY`.
+
+**Staging environment variables:** `PROBE_TARGET`, `EXPECTED_PROBE_OBJECT_ID`, `DEVELOPMENT_ACCESS_AUDIENCE_SHA256`, `STAGING_ACCESS_AUDIENCE_SHA256`.
+
+The two audience hash variables contain SHA-256 digests of the actual Development and Staging Access application AUDs, respectively. They are pins, not replacement AUDs. The actual Worker settings must independently contain the matching `NONPROD_ACCESS_AUDIENCE` for that environment. The code rejects missing, malformed, equal, or mismatched audience pins; it does not invent or fall back to an audience. Retrieve each AUD from its actual Access application. Keep secrets only in their matching protected GitHub Environment. Keep the existing independent deployment approvals and branch rules.
+
+### Cloudflare Worker configuration names
+
+For each Worker, verify `APP_ENV`, `DB`, `PROBE_NONCES`, `NONPROD_ACCESS_ISSUER`, `NONPROD_ACCESS_AUDIENCE`, `NONPROD_ACCESS_EMAILS`, `NONPROD_PROBE_OBJECT_ID`, `NONPROD_PROBE_CLIENT_ID`, `NONPROD_PROBE_AUDIENCE`, `OUTREACH_SENDING_ENABLED`, `OUTREACH_GOVERNANCE_ENABLED`, `PRIVATE_DISPATCH_ENABLED`, and `PRIVATE_DISPATCH_MODE`; verify `NONPROD_PROBE_KEY` and staging's `OUTREACH_STAGING_SIGNING_KEY` as secret bindings. Never print binding values. The workflow verifies the environment's D1 ID, coordinator script identity, disabled flags, secret-binding types, exact app issuer, email allowlist, service client and machine audience before deployment.
+
+### Recovery
+
+No live setting or Worker was changed by this code update. If review or CI finds a defect, add a corrective commit to this PR #70 branch or revert the relevant PR #70 commit; do not create a competing PR. Since no deployment is authorized, no Cloudflare rollback is required. If a later separately authorized deployment is started, the existing workflow must capture the previous Worker version and refuse deployment if authenticated preflight or rollback evidence is missing. Never roll back by changing bindings or Access policy without approval.
