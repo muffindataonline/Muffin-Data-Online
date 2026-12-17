@@ -14,6 +14,10 @@ esac
 BASE="https://$HOST"
 H=(-H "User-Agent: muffin-data-ci-smoke-test")
 if [ "$ENV_NAME" != production ]; then
+  # Compare the upstream build identity, not a later promotion merge SHA.
+  EXPECTED_RELEASE_COMMIT="$(jq -er '.commit | select(type=="string" and test("^[0-9a-f]{40}$"))' dist/release.json)"
+  EXPECTED_BUILD_RUN="$(jq -er '.build_run_id | select(type=="string" and test("^[0-9]+$"))' dist/release.json)"
+  export EXPECTED_RELEASE_COMMIT EXPECTED_BUILD_RUN
   exec node scripts/ci/access-probe.mjs "$ENV_NAME" "$TREE"
 fi
 fail() { echo "::error::[$ENV_NAME] $*"; exit 1; }
