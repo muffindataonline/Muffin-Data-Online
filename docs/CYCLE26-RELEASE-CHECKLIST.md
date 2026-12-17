@@ -65,3 +65,33 @@ This narrows the former blocker: Hostinger documents a thread-aware draft creati
 ### Cycle 27 OpenAPI clarification — 17 December 2026
 
 A direct review of Hostinger's published Mail API OpenAPI 1.6.0 spec narrows the previous paragraph. REST `POST /api/v1/mailboxes/{mailboxResourceId}/drafts` returns a Drafts-folder UID and folder, but the documented `V1.Drafts.Request` schema contains recipient/display/body/attachment fields only; it has no `replyTo`, `inReplyTo`, or `References` input. The separate REST `send` request accepts `inReplyTo: {uid, folder}` and documents copying source Message-ID/References, but that operation sends and is prohibited. The marketing page's `mail.drafts.create({replyTo})` example appears to describe a higher-level SDK/interface; the exact interface and contract were not established by the REST OpenAPI. The REST API can read a saved draft by returned folder/UID using message endpoints, but its published draft request cannot establish that a created draft belongs to a source conversation. Therefore the supported documented REST API does not presently meet the required thread-aware draft contract. Keep customer draft creation fail-closed until Hostinger clarifies the product/API boundary and supplies a versioned request/readback contract. Account-wide sender exclusivity, idempotency and ambiguous-send recovery also remain unverified. Sources: [published Hostinger Mail API OpenAPI spec](https://raw.githubusercontent.com/hostinger/mail-api/main/openapi.json), [Email SDK reference](https://docs.hostinger.com/api-reference/email-sdks), [Hostinger Mail API overview](https://www.hostinger.com/mail-api).
+
+## Cycle 28 verification addendum — 17 December 2026
+
+### Current GitHub evidence
+
+Fresh GitHub reads confirm PRs #68–#72 remain open and unmerged at the heads listed in the founder action package. No submitted reviews or review threads were found. Runs #69 (49779791220), #70 (49817909902), #71 (50048654378), and #72 (49820276433) succeeded; #68 run 49760092993 remains `action_required` with zero jobs. No protected merge or deployment occurred.
+
+### Candidate and test record
+
+Detached offline candidate: commit `f393850c0d4d83753210d011ba3d2d1f0705af28`, tree `a5556a1da025b74bea8b6e27ca3198935345c7b6`; no source refs changed. Cycle 28 results: outreach 55/55, Vitest 96/96, Worker/mailbox excluding Python-backed D1 verification 276/276, release 18/18, environment isolation PASS. Full Worker/mailbox run: 276 passed, 25 D1 verification cases blocked at startup because Python is unavailable. npm is unavailable, so the combined candidate did not receive a clean `npm ci`. The installed offline dependency tree is not a substitute for a clean install.
+
+Read-only HTTP GET checks against the existing built preview returned 200 for the home page and two known deep routes. A not-found URL returned the SPA fallback, so canonical 404 behavior is not verified. Browser navigation, hydration, and history testing was interrupted by the Computer Use physical-Escape event and was not completed. No build was regenerated.
+
+### Account and provider blockers
+
+HubSpot account metadata independently identifies portal 248210928 and the Muffin Data user. Current onboarding is false. CONTACT and COMPANY schema discovery reports read/write scopes available, but customer records remain unqueried until the owner explicitly starts/completes onboarding. Cloudflare live account access was unavailable; subscription/capacity, current bindings, policies, exposure, cron, MFA, and rollback remain unknown.
+
+Hostinger's published REST draft request still has no parent-thread field. Its separate send operation accepts reply ancestry but sends mail and is prohibited. No provider-confirmed contract was found for stable draft threading/readback, cross-channel sender exclusivity, idempotency, or ambiguous-send recovery. Keep drafts and dispatch disabled.
+
+### Next safe sequence
+
+1. An authorized GitHub maintainer approves/runs PR #68 workflow 49760092993; inspect the actual jobs on the current head.
+2. Obtain independent current-head review on each intended PR and resolve the integrated candidate and automatic-deployment dependencies before any merge.
+3. Install/use npm and Python through an already authorized local toolchain, then rerun the combined clean install and the 25 D1 verification cases against disposable test resources only.
+4. Complete Router browser/hydration/history checks in a safe browser session and canonical 404 validation.
+5. Have the HubSpot portal owner explicitly authorize connector onboarding; then verify portal identity/read scope again before read-only CRM reconciliation.
+6. Restore an authorized Cloudflare read-only connection before making any current infrastructure readiness claim.
+7. Obtain versioned Hostinger clarification for the REST-versus-SDK draft threading contract and account-wide send exclusivity. No provider-dependent deadline is assumed.
+
+No live resource was created or modified, no message or invitation was sent, UID 54 was not accessed, and additional expenditure was ₹0. Commercial status remains NO-GO.
