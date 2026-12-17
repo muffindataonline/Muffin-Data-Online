@@ -36,7 +36,28 @@ export async function smoke(environment, tree, env, transport) {
 }
 
 export async function preflightAccess(environment, env = process.env, transport = fetch) {
-  const { base, get } = probeClient(environment, env, transport);
+  // A healthy legacy endpoint can ignore proofs. Require Worker denials on
+  // both a corrupted MAC and the exact replay of a successful health GET.
+  const fail = () => { throw Error("Authenticated read-only Access preflight failed"); };
+  const { base, get } = probeClient(environment, env, async (url, init) => {
+    const proof = init.headers["x-muffin-probe"];
+    const request = value => transport(url, {
+      ...init, signal: AbortSignal.timeout(10000),
+      headers: { ...init.headers, "x-muffin-probe": value },
+    });
+    const deny = async value => {
+      const res = await request(value);
+      if (res.status !== 401 || res.redirected || (res.url && res.url !== url) ||
+          res.headers.get("x-muffin-probe-denied") !== "1") fail();
+    };
+    await deny(proof.slice(0, -1) + (proof.endsWith("0") ? "1" : "0"));
+    const response = await request(proof);
+    if (response.status !== 200 || response.redirected) fail();
+    await deny(proof);
+    const age = Math.floor(Date.now()/1000) - Number(proof.split(".")[0]);
+    if (age < 0 || age > 25) fail();
+    return response;
+  });
   const url = base + "/api/health";
   const response = await get(url);
   if (response.status !== 200 || response.url && response.url !== url ||
@@ -56,10 +77,17 @@ export async function preflightAccess(environment, env = process.env, transport 
   return true;
 }
 
+// Both smoke-test.sh and the nonproduction rollback workflow use this CLI.
+export async function verifyRelease(target, tree, env = process.env, transport = fetch) {
+  if (!/^[0-9a-f]{40}$/.test(tree ?? "")) throw Error("Missing release tree");
+  await preflightAccess(target, env, transport);
+  await smoke(target, tree, env, transport);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (process.argv[2] === "preflight") await preflightAccess(process.argv[3]);
-    else await smoke(process.argv[2], process.argv[3]);
+    else await verifyRelease(process.argv[2], process.argv[3]);
   }
   catch { console.error("Protected read-only release probe failed"); process.exitCode = 1; }
 }

@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
 
-const responseHeaders = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+const responseHeaders = { "x-muffin-probe-denied": "1", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const resolversByFetch = new WeakMap();
 
 function remoteKeys(issuer, fetchKeys) {
