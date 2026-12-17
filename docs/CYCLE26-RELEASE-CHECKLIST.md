@@ -19,3 +19,38 @@
 The offline fixture represents a hypothetical provider reservation. IMAP APPEND to a controlled Drafts folder with the Draft flag would require verified UIDVALIDITY and APPENDUID or unique readback, exact RFC ancestry, recipient, saved draft flags and provider thread association. Reconcile uncertain writes before any retry. Never fall back to matching a subject. SMTP cannot by itself exclude a concurrent webmail submission. Keep all real writes blocked pending provider evidence. Use a synthetic mailbox only for future approved interoperability testing.
 
 For portal 248210928, after authorized onboarding verify existing mapping ID, primary address, archive state, company association, affirmative consent and suppression. Conflicts and duplicate identities require review. Keep evidence minimal and hashed. The offline fixture changes only in-memory test data and confers no CRM or delivery authorization.
+
+
+## Cycle 27 revalidation — 17 December 2026
+
+### Protected branch state
+
+- develop: `ed15dded4e5f44633089930892d3d8bc826e46eb`
+- staging: `963112dfbac5a97c39d5e565161c2fc1e74dbc22`
+- main: `e6642bf1db0556795464f42020110da709a884f5`
+- Active rulesets require one independent approval on the latest head, resolved review threads and named checks. No reviews or threads are recorded for PRs #68–#72.
+- PR #68 run `49760092993` is `action_required` with zero jobs. An authorized maintainer must explicitly approve and run it. No tests have executed for #68.
+- PR #69 run `49779791220` passed Test and build; its promotion and ephemeral staging jobs were skipped.
+- PR #70 run `49817909902` passed the offline Access/release-safeguard job.
+- PR #71 run `49818123675` and PR #72 run `49820276433` passed Test and build. Their promotion and ephemeral staging jobs were skipped.
+- PR #72 performed `npm ci` and `npm audit`; the log reports 0 vulnerabilities.
+
+### Integrated offline check
+
+A new detached candidate composed the existing PR #70, #71 and #72 heads. Both temporary local merge commits stayed detached and unpublished; the source PR branches and protected refs were not altered. The resulting source diff from #69 head was conflict-free. The local dependency overlay did not constitute a clean lockfile install for the combined tree.
+
+Results: 55/55 outreach cases; 139/139 Node worker/mailbox tests; 92 passed and 4 skipped in Vitest; 18/18 release tests; environment-isolation check passed; client and SSR builds passed; 50 prerendered pages, 404 and sitemap produced.
+
+### Release sequence and stop conditions
+
+1. An authorized maintainer must approve/run #68's blocked workflow. Review the result and verify it ran against #68's current head.
+2. Obtain a qualifying independent approval on each ready-for-review current head. Resolve the PR #68–#72 approval and CI requirements before any protected merge.
+3. Hold every merge to develop because the Development workflow deploys on every push to develop.
+4. PR #70 is stacked on #69. After any separately authorized integration, rebase/retarget and test the final combined head; obtain fresh approval after the final push.
+5. PR #71 and #72 target develop independently. Run the complete integrated workflow and resolve deployment authorization before staging promotion.
+6. Do not deploy until the Cloudflare account confirms two distinct nonproduction Durable Object namespaces, Access machine applications/audiences and Worker bindings. No current Cloudflare profile or API session was available for Cycle 27 verification.
+7. Do not promote staging until source commit, artifact provenance, D1 identity/bookmark, authorization, read-only smoke tests and rollback compatibility are independently verified.
+
+### HubSpot and Hostinger gates
+
+HubSpot reports onboarding goal COMPLETE for the task group linked to portal 248210928. This is not evidence of record-read authorization; no CRM data was accessed. Hostinger's reply-thread, draft readback and account-wide sender exclusivity contracts remain unverified. Customer mailbox writes and commercial dispatch remain disabled.
