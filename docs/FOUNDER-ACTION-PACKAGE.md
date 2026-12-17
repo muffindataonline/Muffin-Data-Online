@@ -50,3 +50,10 @@ Hostinger still has no provider-confirmed contract for exact thread-preserving d
 ### Release hold
 
 Do not merge or deploy. Merging a change to develop can automatically deploy the development Worker. First obtain authorized workflow execution and independent current-head reviews, resolve machine-identity and coordinator provisioning prerequisites, and verify the actual account bindings. Commercial dispatch, schedules and customer communications remain disabled.
+
+
+## Cycle 27 provider documentation update — 17 December 2026
+
+Official Hostinger documentation now establishes that the Mail API has a supported draft-creation operation, and the Hostinger product page demonstrates creating a draft with `replyTo: message.id`. The API reference states its endpoint pages are generated from the live OpenAPI specification. The official SDK reference documents `inReplyTo` for sent replies and says the API copies source Message-ID/References into the sent message. Sources: [Mail API reference](https://docs.hostinger.com/emails/mail-api.md), [Email SDK reference](https://docs.hostinger.com/api-reference/email-sdks), [Hostinger Mail API overview](https://www.hostinger.com/mail-api).
+
+This narrows the former blocker: Hostinger documents a thread-aware draft creation path, but we have not verified the exact live request schema and response/readback contract for draft parent/thread identity, nor that the saved draft exposes enough evidence to confirm RFC `In-Reply-To`/`References` and stable conversation membership. Sent-reply behavior is documented separately and does not itself prove draft readback. Account-wide sender exclusivity across API, SMTP and webmail, idempotency and ambiguous-send recovery are still unverified. No mailbox calls, customer-message reads, drafts or sends occurred. No API token was created; the provider documentation indicates Mail API tokens are separate and may be tied to a per-mailbox service/pricing plan, so any cost or entitlement must be verified before use. Continue fail-closed behavior.
