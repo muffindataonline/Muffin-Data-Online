@@ -23,3 +23,30 @@ Only people with the indicated authority should perform these actions. Keep disp
 ## E. MFA and account recovery
 
 **Cloudflare administrator, 5–10 minutes, private recovery material involved.** Verify enrolled factors and recovery options in My Profile → Authentication. Keep the working session open. Confirm the normal second factor works in a separate session and that recovery material is accessible in an approved secure store. Only the account owner can test personal recovery. Use the provider's supported recovery test under owner supervision. Never share codes or screenshots. Record only date and success or failure. Do not reset factors or change enforcement during this check.
+
+
+## Cycle 27 evidence addendum — 17 December 2026
+
+### GitHub status
+
+PRs [#68](https://github.com/muffindataonline/Muffin-Data-Online/pull/68), [#69](https://github.com/muffindataonline/Muffin-Data-Online/pull/69), [#70](https://github.com/muffindataonline/Muffin-Data-Online/pull/70), [#71](https://github.com/muffindataonline/Muffin-Data-Online/pull/71), and [#72](https://github.com/muffindataonline/Muffin-Data-Online/pull/72) remain open. PR #70–#72 are drafts. Fresh review reads found zero submitted reviews and zero review threads on all five PRs.
+
+Active develop, staging, and main rulesets each require one approval, approval after the latest push, resolved review threads, and their configured CI checks. PR #68's [run 49760092993](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49760092993) ended `action_required` with no jobs; no tests ran. An authorized maintainer must use GitHub's Approve and run control for that exact workflow run. Do not retry or bypass it.
+
+Current successful CI evidence: #69 [49779791220](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49779791220), #70 [49817909902](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49817909902), #71 [49818123675](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49818123675), and #72 [49820276433](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49820276433). The #71 and #72 promotion and ephemeral staging jobs were skipped. #72 ran `npm ci` and `npm audit`, reporting zero known vulnerabilities.
+
+### Cycle 27 local combined candidate
+
+A detached temporary worktree composed #70, #71, and #72 without changing their branches. The merge preview had no conflicts. Local checks passed: 55 outreach cases, 139 Node worker/mailbox tests, 92 Vitest cases with 4 skipped, 18 release tests, environment-isolation check, client build, SSR build, and prerender of 50 pages plus 404 and sitemap. The offline dependency tree was assembled from existing local installs; this is not a clean `npm ci` of the combined lockfile. No live service, database, CRM, mailbox, calendar or Cloudflare resource was used.
+
+### Remaining account and provider gates
+
+The current Chrome window is the Kushh profile and is not an authenticated Cloudflare dashboard. Current Cloudflare subscription, Durable Object namespace inventory/capacity, effective Access policy and live bindings remain UNKNOWN. The proposed coordinator must use distinct development and staging namespaces and needs authorized capacity evidence before any provisioning or deployment.
+
+HubSpot onboarding reports goal status COMPLETE for the task group associated with portal 248210928. The connected status does not establish permission to read CRM records; no customer records were queried.
+
+Hostinger still has no provider-confirmed contract for exact thread-preserving drafts, readback, Sent reconciliation or sender exclusivity. Keep customer draft creation and sending fail-closed.
+
+### Release hold
+
+Do not merge or deploy. Merging a change to develop can automatically deploy the development Worker. First obtain authorized workflow execution and independent current-head reviews, resolve machine-identity and coordinator provisioning prerequisites, and verify the actual account bindings. Commercial dispatch, schedules and customer communications remain disabled.
