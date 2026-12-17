@@ -16,7 +16,7 @@ case "$ENV_NAME" in
   *) echo "::error::unknown environment $ENV_NAME"; exit 1 ;;
 esac
 export WRANGLER_SEND_METRICS=false
-W() { env -u CF_ACCESS_CLIENT_ID -u CF_ACCESS_CLIENT_SECRET -u NONPROD_PROBE_KEY -u EXPECTED_ACCESS_EMAIL -u EXPECTED_PROBE_AUD npx --no-install wrangler "$@"; }
+W() { env -u CF_ACCESS_CLIENT_ID -u CF_ACCESS_CLIENT_SECRET -u NONPROD_PROBE_KEY -u EXPECTED_ACCESS_EMAIL -u EXPECTED_PROBE_AUD -u DEVELOPMENT_ACCESS_AUDIENCE_SHA256 -u STAGING_ACCESS_AUDIENCE_SHA256 npx --no-install wrangler "$@"; }
 
 # Refuse to deploy if any config is mixed up (e.g. dev config pointing at the production database).
 node scripts/check-envs.mjs --env="$ENV_NAME"
@@ -40,6 +40,10 @@ echo "previous_version=${PREVIOUS}" >> "${GITHUB_OUTPUT:-/dev/null}"
 if [ "$ENV_NAME" != production ] && [ -z "${DRY_RUN:-}" ]; then
   [[ "$PREVIOUS" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] || { echo "::error::Missing rollback version"; exit 1; }
 fi
+if [ "$ENV_NAME" != production ] && [ -z "${DRY_RUN:-}" ]; then
+  node scripts/ci/access-probe.mjs preflight "$ENV_NAME"
+fi
+
 W deploy .release/worker/index.js "${EXTRA[@]}" \
   --no-bundle \
   --config "$CONFIG" \
