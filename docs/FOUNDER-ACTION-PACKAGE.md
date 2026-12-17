@@ -94,3 +94,35 @@ The documentation update reached PR #71 head `70847580ab5b622232f41ea452f0be7830
 Fresh GitHub evidence: PR [#68](https://github.com/muffindataonline/Muffin-Data-Online/pull/68) is open, not a draft, mergeable in terms of conflicts but `mergeable_state=blocked`, head `1ca0508261059614b7a119f2d0cfdca1f5984891`, base `develop` at `ed15dded4e5f44633089930892d3d8bc826e46eb`. GitHub records APPROVED reviews by `anshulikagame` at 2026-12-17 12:54:50Z and `yeskushshsonii` at 12:55:03Z; both review records target the exact current head. The commit author and committer are `muffindataonline`, distinct from these reviewers. No review threads exist. The available API response does not expose the actual last-pusher identity or collaborator permission level; branch rules require one approval after the last push and the founder supplied screenshot evidence says both reviewers have write access.
 
 The active develop ruleset requires one approval, latest-push approval, resolved threads, extra approval for unattributed changes, and `Test and build`; bypass is `never`. The current check is still blocked because workflow run [49760092993](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49760092993) has conclusion `action_required`, zero jobs, and no test result. This run uses `.github/workflows/ci.yml`, whose PR job requests read-only contents/actions/pull-requests permissions and contains no Cloudflare deploy secrets. On a PR targeting develop, the promotion gate is skipped; no deployment occurred. Required maintainer action: open that run and use GitHub's **Approve and run** control if offered. Do not invoke a rerun API or bypass the control. Even after CI passes, require separate explicit founder authorization before any merge, because merging into develop triggers the development deployment workflow.
+
+## Cycle 32 verified update — 17 December 2026
+
+### PR #68 and development release
+
+GitHub now records PR [#68](https://github.com/muffindataonline/Muffin-Data-Online/pull/68) as merged by `muffindataonline` at 2026-12-17 14:01:51 UTC. This merge was external to this execution. Its source head was `1ca0508261059614b7a119f2d0cfdca1f5984891`; merge commit and current develop head are `14522003547d8e278ca00368595d6c3049216a94`. Its prior approvals were on that exact head. Required Test and build run [49760092993](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49760092993) passed on that head; promotion and isolated staging jobs were skipped.
+
+The merge automatically triggered [Development run 50070487967](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/50070487967). Build/package passed for tree `a257e976c7b831ac3eb810ec21b56a8005d69d46`, commit `14522003547d8e278ca00368595d6c3049216a94`, inner release SHA-256 `f8324807dbb959bd57b80bb592d2ae976eba0b1d80caff5d6094d12d0f21a67f`. The deploy step succeeded to Worker `muffin-data-dev`, version `e3cbd5cc-2e20-4f46-9751-f4092ae42bb1`; it reported the development-only D1 binding `muffin-data-db-dev`. The run did not deploy staging or production.
+
+Development deployment preflight reported all 42 canonical objects and both consent guards present (zero missing guards), then Wrangler reported no migrations to apply. The Worker output showed `OUTREACH_GOVERNANCE_ENABLED=false`, `OUTREACH_SENDING_ENABLED=false`, `RESEND_DELIVERY_TRACKING_ENABLED=false`, and `HOSTINGER_INBOUND_ENABLED=false`.
+
+The workflow's final smoke step failed: the job environment contained empty `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` values; the release endpoint returned no tree, so the expected tree check failed. The step stopped before checking pages, API health, or submitting the synthetic form. No form submission occurred in this run. The current develop smoke script would submit a synthetic form to the development D1 if the release check passes; do not rerun it until the smoke is read-only. The deployment marker/artifact was skipped after the failed smoke.
+
+### Current candidate and remaining release work
+
+PRs #69–#72 remain open and unmerged; #70–#72 remain drafts. Their last CI runs are historical on heads based on the former develop SHA `ed15dded4e5f44633089930892d3d8bc826e46eb`; no submitted reviews or unresolved threads were returned for them. Current develop is two commits ahead of their common base. #70 is stacked on #69. Rebase/recompose and rerun protected candidate checks before relying on prior green checks.
+
+Recommended review sequence: (1) reconcile #72's dependency changes with #68's `jose` addition and audit the resulting lockfile; (2) revalidate #69's human Access guard on the integrated tree; (3) integrate/review #70 on top of #69 because it addresses machine probes and removes release-time D1 writes; (4) review #71's independent calendar and offline-provider safeguards. Each develop merge can auto-deploy to development, so first make the development smoke check non-writing and ensure its Access credentials are correctly available.
+
+### Exact dependency and local test limitations
+
+The available development `npm ci` log reports five advisories (one moderate, four high) but does not identify affected packages. That deployment used the current develop lockfile, not the recomposed #69–#72 lockfile. The detached combined candidate previously recorded at commit `f393850c0d4d83753210d011ba3d2d1f0705af28`, tree `a5556a1da025b74bea8b6e27ca3198935345c7b6`, is unchanged and clean, but predates the new develop merge. The current Windows session has Node only: no npm CLI/package and no installed Python runtime. Thus the exact integrated `npm audit --json` and Python-backed D1 test cases remain unrun; do not represent the advisory count as an exact combined-lockfile audit.
+
+### Founder/maintainer actions
+
+- In GitHub Settings → Environments → `development` → Environment secrets, verify or add the Access service-token ID and secret under the exact names `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. Never send their values in chat. First make the smoke verification read-only and fail before deploy when required authentication configuration is absent.
+- Have an eligible reviewer review the current integrated heads of #69–#72 after rebasing/recomposition; the existing historical CI results do not cover the changed develop base.
+- Do not authorize a smoke rerun until it cannot submit to D1. Staging and production remain separate future release approvals.
+
+### Updated effort estimate
+
+Engineering: 2–4 hours to make Development smoke verification read-only and add auth preflight; 3–6 hours to rebase/recompose, audit the exact lockfile, run the complete candidate and D1 tests once npm/Python are available; 3–6 hours for independent security review and nonproduction Access/binding verification; 2–4 hours for a separately approved staging release and smoke validation. Approximate critical path: 10–20 engineering hours, excluding human review and provider/account waiting. Production and commercial launch remain blocked by separate release and operational gates.
