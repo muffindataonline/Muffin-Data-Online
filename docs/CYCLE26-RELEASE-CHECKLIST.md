@@ -95,3 +95,8 @@ Hostinger's published REST draft request still has no parent-thread field. Its s
 7. Obtain versioned Hostinger clarification for the REST-versus-SDK draft threading contract and account-wide send exclusivity. No provider-dependent deadline is assumed.
 
 No live resource was created or modified, no message or invitation was sent, UID 54 was not accessed, and additional expenditure was ₹0. Commercial status remains NO-GO.
+
+
+### Cycle 28 CI and dependency finding — 17 December 2026
+
+The updated docs are on PR #71 head `70847580ab5b622232f41ea452f0be78300959cf`. CI [run 50054463773](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/50054463773) completed successfully. Test and build passed; promotion and ephemeral staging were skipped. Logs show 269/269 Node tests, 5/5 isolated tests, successful client/SSR build, 50 prerendered pages plus 404 and sitemap, and successful built-site/release checks. The `npm ci` log also reports 5 advisories (1 moderate, 4 high) without identifying packages. Because this run is on PR #71's dependency tree and PR #72's separate historical audit covered a different tree, the exact combined lockfile remains unaudited. Before promotion, run `npm audit --json` on that exact combined candidate and review the affected packages. No source/dependency fix was made without package-level evidence.
