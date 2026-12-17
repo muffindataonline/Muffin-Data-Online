@@ -1,5 +1,5 @@
 import "./probe-recovery.mjs";
-import { probeClient, smoke } from "../scripts/ci/access-probe.mjs";
+import { probeClient, preflightAccess, smoke } from "../scripts/ci/access-probe.mjs";
 import { preflight, verifyRollback } from "../scripts/ci/probe-bindings.mjs";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -224,9 +224,90 @@ test("smoke checks issue exactly two isolated GETs and stop on redirect or stale
   await assert.rejects(smoke("staging",tree,machine,async()=>new Response(null,{status:302})));
   await assert.rejects(smoke("staging",tree,machine,async()=>Response.json({tree:"wrong"},{headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}})));
 });
+test("workflow and direct deploy both require pre-deployment Access preflight", () => {
+  for (const [file,environment,pin] of [
+    [".github/workflows/development.yml","development","DEVELOPMENT_ACCESS_AUDIENCE_SHA256"],
+    [".github/workflows/staging.yml","staging","STAGING_ACCESS_AUDIENCE_SHA256"],
+  ]) {
+    const workflow=readFileSync(new URL("../"+file,import.meta.url),"utf8");
+    const gate=workflow.indexOf("access-probe.mjs preflight "+environment);
+    const deploy=workflow.indexOf("run: bash scripts/ci/deploy.sh "+environment);
+    assert.ok(gate>=0 && deploy>gate);
+    assert.ok(workflow.includes(pin+": ${{ vars."+pin+" }}"));
+    assert.ok(workflow.includes((pin==="DEVELOPMENT_ACCESS_AUDIENCE_SHA256"?"STAGING_ACCESS_AUDIENCE_SHA256":"DEVELOPMENT_ACCESS_AUDIENCE_SHA256")+": ${{ vars."));
+  }
+  const deployScript=readFileSync(new URL("../scripts/ci/deploy.sh",import.meta.url),"utf8");
+  const gate=deployScript.indexOf("access-probe.mjs preflight");
+  const deploy=deployScript.indexOf('W deploy .release/worker/index.js');
+  assert.ok(gate>=0 && deploy>gate);
+});
+
+test("authenticated preflight performs one health-only GET and accepts the exact expected environment response", async () => {
+  for (const environment of ["development","staging"]) {
+    const seen=[];
+    const host=environment==="staging"?"https://staging.muffindata.online":"https://dev.muffindata.online";
+    assert.equal(await preflightAccess(environment,machine,async(url,init)=>{
+      seen.push({url,init});
+      assert.equal(init.method,"GET");
+      assert.equal(init.body,undefined);
+      assert.equal(init.redirect,"error");
+      assert.equal(new URL(url).pathname,"/api/health");
+      assert.equal(init.headers["CF-Access-Client-Id"],clientId);
+      assert.equal(init.headers["CF-Access-Client-Secret"],machine.CF_ACCESS_CLIENT_SECRET);
+      assert.match(init.headers["x-muffin-probe"],/^\d+\.[a-f0-9]{32}\.[a-f0-9]{64}$/);
+      return Response.json({ok:true,service:"muffin-data",time:new Date().toISOString()},
+        {headers:{"x-muffindata-env":environment,"x-robots-tag":"noindex","content-type":"application/json"}});
+    }),true);
+    assert.equal(seen.length,1);
+    assert.equal(seen[0].url,host+"/api/health");
+  }
+});
+
+test("missing or malformed Access credentials fail before any request", async () => {
+  for (const patch of [
+    {CF_ACCESS_CLIENT_ID:undefined},{CF_ACCESS_CLIENT_ID:"invalid"},
+    {CF_ACCESS_CLIENT_SECRET:undefined},{CF_ACCESS_CLIENT_SECRET:""},
+    {NONPROD_PROBE_KEY:undefined},{NONPROD_PROBE_KEY:"not-a-key"},
+  ]) {
+    let called=false;
+    await assert.rejects(preflightAccess("development",{...machine,...patch},async()=>{called=true;return new Response();}));
+    assert.equal(called,false);
+  }
+});
+
+test("expired or revoked credentials, unexpected HTTP results and response bodies fail closed", async () => {
+  const good={ok:true,service:"muffin-data",time:new Date().toISOString()};
+  for (const response of [
+    new Response("denied",{status:401}),
+    new Response("denied",{status:403}),
+    new Response(null,{status:302,headers:{location:"https://login.cloudflareaccess.com/"} }),
+    new Response("unavailable",{status:503}),
+    Response.json({ok:true,service:"muffin-data",time:good.time,extra:"unexpected"},
+      {headers:{"x-muffindata-env":"development","x-robots-tag":"noindex"}}),
+    Response.json({ok:true,service:"other",time:good.time},
+      {headers:{"x-muffindata-env":"development","x-robots-tag":"noindex"}}),
+    Response.json(good,{headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}}),
+    new Response("not-json",{status:200,headers:{"content-type":"text/html","x-muffindata-env":"development","x-robots-tag":"noindex"}}),
+  ]) {
+    await assert.rejects(preflightAccess("development",machine,async()=>response));
+  }
+});
+
+test("preflight never targets submission, dispatch, CRM or calendar operations", async () => {
+  const seen=[];
+  await preflightAccess("staging",machine,async(url,init)=>{
+    seen.push([url,init.method]);
+    return Response.json({ok:true,service:"muffin-data",time:new Date().toISOString()},
+      {headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}});
+  });
+  assert.deepEqual(seen,[["https://staging.muffindata.online/api/health","GET"]]);
+});
+
 test("deployment preflight pins environment, account, D1, audience, identity, disabled flags and secret types", async () => {
   const cfg = {...machine,CLOUDFLARE_ACCOUNT_ID:identity.cloudflareAccountId,CLOUDFLARE_API_TOKEN:"fixture",
-    PROBE_TARGET:"staging",EXPECTED_PROBE_OBJECT_ID:objectID,EXPECTED_ACCESS_EMAIL:email,EXPECTED_PROBE_AUD:machineAud};
+    PROBE_TARGET:"staging",EXPECTED_PROBE_OBJECT_ID:objectID,EXPECTED_ACCESS_EMAIL:email,EXPECTED_PROBE_AUD:machineAud,
+    DEVELOPMENT_ACCESS_AUDIENCE_SHA256:createHash("sha256").update("other-development-test-audience").digest("hex"),
+    STAGING_ACCESS_AUDIENCE_SHA256:createHash("sha256").update(audience).digest("hex")};
   const values = {APP_ENV:"staging",OUTREACH_SENDING_ENABLED:"false",OUTREACH_GOVERNANCE_ENABLED:"false",
     NONPROD_PROBE_OBJECT_ID:objectID, PRIVATE_DISPATCH_ENABLED:"false", PRIVATE_DISPATCH_MODE:"disabled", NONPROD_ACCESS_EMAILS:email,
     NONPROD_ACCESS_ISSUER:"https://white-sun-f5cf.cloudflareaccess.com",NONPROD_ACCESS_AUDIENCE:audience,
@@ -240,8 +321,32 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     assert.equal(init.method,"GET");
     assert.ok(url.endsWith("/muffin-data-staging/settings"));
     return Response.json({success:true,result:{bindings:list}});
-  },createHash("sha256").update(audience).digest("hex"));
+  });
   await run(bindings);
+  await assert.rejects(preflight("staging",{...cfg,DEVELOPMENT_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256},
+    async()=>Response.json({success:true,result:{bindings}})));
+  for(const pin of [undefined,"bad", "0".repeat(64)]) {
+    await assert.rejects(preflight("staging",{...cfg,STAGING_ACCESS_AUDIENCE_SHA256:pin},async()=>Response.json({success:true,result:{bindings}})));
+  }
+  await assert.rejects(preflight("staging",{...cfg,DEVELOPMENT_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256,
+    STAGING_ACCESS_AUDIENCE_SHA256:undefined},async()=>Response.json({success:true,result:{bindings}})));
+  const devAudience="development-specific-test-audience";
+  const devBindings=bindings.map(b=>{
+    if(b.name==="APP_ENV") return {...b,text:"development"};
+    if(b.name==="NONPROD_ACCESS_AUDIENCE") return {...b,text:devAudience};
+    if(b.type==="d1") return {...b,id:"2807f35d-243a-4e3d-b32f-c879310dbd8b"};
+    if(b.type==="durable_object_namespace") return {...b,script_name:"muffin-data-probe-nonces-development"};
+    return b;
+  });
+  const devCfg={...cfg,PROBE_TARGET:"development",DEVELOPMENT_ACCESS_AUDIENCE_SHA256:createHash("sha256").update(devAudience).digest("hex"),
+    STAGING_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256};
+  await preflight("development",devCfg,async(url,init)=>{
+    assert.equal(init.method,"GET");
+    assert.ok(url.endsWith("/muffin-data-dev/settings"));
+    return Response.json({success:true,result:{bindings:devBindings}});
+  });
+  await assert.rejects(preflight("development",{...devCfg,
+    DEVELOPMENT_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256},async()=>Response.json({success:true,result:{bindings:devBindings}})));
   await assert.rejects(preflight("staging",cfg,async()=>Response.json({success:"false",result:{bindings}}),
     createHash("sha256").update(audience).digest("hex")));
   for(const name of ["OUTREACH_ADAPTER_ENABLED","OUTREACH_ADAPTER_READ_ENABLED","MONITOR_ENABLED","DISPATCH_ENABLED"]) {
