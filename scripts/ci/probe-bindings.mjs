@@ -4,7 +4,6 @@ import { probeClient } from "./access-probe.mjs";
 import identity from "../../shared/business-identity.json" with { type: "json" };
 
 const digest = value => createHash("sha256").update(value).digest("hex");
-const audienceHash = "becc39b97ba6a88519a4b9a7f2cdef5499e751d6ba127d270c5ed4ac953c6f29";
 const targets = {
   staging: ["muffin-data-staging", "ebf9714c-3ebc-4807-96fb-35c7fbf13ce7"],
   development: ["muffin-data-dev", "2807f35d-243a-4e3d-b32f-c879310dbd8b"],
@@ -21,8 +20,15 @@ export function verifyRollback(target, version, tree, pin) {
   }
 }
 
-export async function preflight(environment, env, transport = fetch, expectedDigest = audienceHash) {
+export async function preflight(environment, env, transport = fetch) {
   const stop = () => { throw Error("Protected Worker binding verification failed"); };
+  const developmentAudienceDigest = env.DEVELOPMENT_ACCESS_AUDIENCE_SHA256;
+  const stagingAudienceDigest = env.STAGING_ACCESS_AUDIENCE_SHA256;
+  const expectedDigest = environment === "development" ? developmentAudienceDigest :
+    environment === "staging" ? stagingAudienceDigest : undefined;
+  if (!/^[a-f0-9]{64}$/.test(developmentAudienceDigest ?? "") ||
+      !/^[a-f0-9]{64}$/.test(stagingAudienceDigest ?? "") ||
+      developmentAudienceDigest === stagingAudienceDigest || !expectedDigest) stop();
   if (!Object.hasOwn(targets, environment) || env.CLOUDFLARE_ACCOUNT_ID !== identity.cloudflareAccountId ||
       !env.CLOUDFLARE_API_TOKEN || env.PROBE_TARGET !== environment) stop();
   probeClient(environment, env);
