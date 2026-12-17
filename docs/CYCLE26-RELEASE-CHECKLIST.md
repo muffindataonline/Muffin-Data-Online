@@ -106,3 +106,34 @@ The updated docs are on PR #71 head `70847580ab5b622232f41ea452f0be78300959cf`. 
 PR #68 remains open and unmerged at head `1ca0508261059614b7a119f2d0cfdca1f5984891`, targeting develop `ed15dded4e5f44633089930892d3d8bc826e46eb`. GitHub records two APPROVED reviews on that exact head (anshulikagame and yeskushshsonii); no review threads are open. The PR is `mergeable=true` but `mergeable_state=blocked`. The available API response does not expose last-pusher identity or collaborator permission levels. The active develop ruleset requires one approval, latest-push approval, resolved threads, an extra approval for unattributed changes, and the `Test and build` status; bypass is never.
 
 The blocking check is run [49760092993](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49760092993), conclusion `action_required`, zero jobs. No tests ran. CI source `.github/workflows/ci.yml` grants only read permissions on pull requests and has no Cloudflare deployment secrets on the PR job. An authorized GitHub maintainer must visit the run and select **Approve and run** if GitHub presents that control. Do not re-run the run by API. After it executes, verify the check on the same head. Merge remains held pending that check and separate explicit founder authorization; a develop merge can trigger automatic development deployment.
+
+## Cycle 32 release and development deployment update — 17 December 2026
+
+### Verified GitHub event
+
+PR [#68](https://github.com/muffindataonline/Muffin-Data-Online/pull/68) is now merged. GitHub attributes the merge to `muffindataonline` at 2026-12-17 14:01:51 UTC; it was not merged by this Codex execution. Source head `1ca0508261059614b7a119f2d0cfdca1f5984891`; merge commit/develop head `14522003547d8e278ca00368595d6c3049216a94`. Run [49760092993](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/49760092993) passed Test and build on the exact source head; the promotion gate and isolated staging job were skipped.
+
+### Automatic Development run result
+
+Push to `develop` automatically invokes Development workflow [50070487967](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/50070487967). Build/package succeeded for tree `a257e976c7b831ac3eb810ec21b56a8005d69d46` at commit `14522003547d8e278ca00368595d6c3049216a94`, SHA-256 `f8324807dbb959bd57b80bb592d2ae976eba0b1d80caff5d6094d12d0f21a67f`. Deployment to `muffin-data-dev` succeeded; Worker version `e3cbd5cc-2e20-4f46-9751-f4092ae42bb1`, D1 binding `muffin-data-db-dev`. No staging or production workflow ran.
+
+Preflight found all 42 canonical objects and both consent guards, with zero guards to install. Wrangler said “No migrations to apply.” Deployed flags observed in the run were governance=false, sending=false, Resend tracking=false, Hostinger inbound=false.
+
+The Development job failed at its smoke-test step. The environment provided empty Cloudflare Access service-token variables; `/release.json` yielded no release tree, so the exact-tree assertion failed. Later page/API checks and the synthetic form POST were not reached. The run therefore created no synthetic form submission. Do not rerun the current smoke script: after its release check, it POSTs a synthetic contact form to development D1. First replace that write with read-only assertions and fail early if required Access credentials are missing. The run did not produce its deployment marker because smoke failed.
+
+### Integration checklist
+
+- [ ] #69–#72 are open/unmerged; #70–#72 are drafts and none has a submitted review. Prior green CI is on old PR heads/base, not the merged develop head. Compare/rebase each intended candidate and rerun required CI.
+- [ ] Reconcile #72's package and lockfile patch with #68's `jose` dependency before exact audit.
+- [ ] Review #69, then #70 stacked on #69; #70 removes the nonproduction write smoke and adds machine-probe controls, whose live credentials/namespaces remain unconfigured/unverified.
+- [ ] Review #71 independently for calendar and offline provider recovery changes.
+- [ ] Exact combined-lockfile `npm audit --json` is pending. The current Development `npm ci` says 5 advisories (1 moderate, 4 high) without package details; that is not the integrated candidate audit.
+- [ ] Python-backed D1 tests are pending because no Python runtime is installed in the available Windows environment. No new tests were run in Cycle 32.
+
+### Rollback
+
+The Development run recorded previous Worker version `8ca2bfdc-ff1e-49d9-a5aa-426ae23bfd3f` and new version `e3cbd5cc-2e20-4f46-9751-f4092ae42bb1`. The existing Rollback workflow accepts environment and optional version ID, validates environment bindings, records before/after deployment status and rolls back the Worker; it does not roll back D1. The run applied no migrations. Do not roll back automatically; verify version availability and compatibility and obtain the appropriate approval first.
+
+### Timeline
+
+Estimated remaining engineering: 10–20 hours for safe read-only smoke correction, current-base candidate integration and exact dependency audit, remaining D1 tests, review fixes, and protected staging preparation. Independent reviewer and account-owner response time is additional and cannot be estimated. Production/commercial gates are separate. Commercial status: NO-GO.
