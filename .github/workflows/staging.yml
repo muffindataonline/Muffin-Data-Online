@@ -1,7 +1,7 @@
 # STAGING: runs when an approved develop -> staging pull request is merged.
 # Does NOT build. It finds the release that was already deployed to development for this exact
-# code (same git tree), verifies its SHA-256, waits for the "staging" environment approval,
-# then deploys it to the muffin-data-staging Worker (https://staging.muffindata.online).
+# code (same git tree), verifies its SHA-256, rechecks the independent PR approval, then deploys it
+# to the staging-branch-restricted muffin-data-staging Worker (https://staging.muffindata.online).
 name: Staging
 
 on:
@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
-      name: staging # required reviewers = team approval
+      name: staging # deployment branch policy restricts this job to staging
       url: https://staging.muffindata.online
     steps:
       - uses: actions/checkout@v5
