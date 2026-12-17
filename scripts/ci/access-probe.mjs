@@ -35,7 +35,31 @@ export async function smoke(environment, tree, env, transport) {
   }
 }
 
+export async function preflightAccess(environment, env = process.env, transport = fetch) {
+  const { base, get } = probeClient(environment, env, transport);
+  const url = base + "/api/health";
+  const response = await get(url);
+  if (response.status !== 200 || response.url && response.url !== url ||
+      response.headers.get("x-muffindata-env") !== environment ||
+      !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "") ||
+      !/^noindex/i.test(response.headers.get("x-robots-tag") ?? "")) {
+    throw Error("Authenticated read-only Access preflight failed");
+  }
+  let data;
+  try { data = await response.json(); } catch { throw Error("Authenticated read-only Access preflight failed"); }
+  const keys = Object.keys(data ?? {}).sort();
+  if (JSON.stringify(keys) !== JSON.stringify(["ok", "service", "time"]) ||
+      data.ok !== true || data.service !== "muffin-data" ||
+      typeof data.time !== "string" || !Number.isFinite(Date.parse(data.time))) {
+    throw Error("Authenticated read-only Access preflight failed");
+  }
+  return true;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { await smoke(process.argv[2], process.argv[3]); }
+  try {
+    if (process.argv[2] === "preflight") await preflightAccess(process.argv[3]);
+    else await smoke(process.argv[2], process.argv[3]);
+  }
   catch { console.error("Protected read-only release probe failed"); process.exitCode = 1; }
 }
