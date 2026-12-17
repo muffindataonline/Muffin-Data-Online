@@ -83,3 +83,8 @@ Read-only account metadata identifies portal `248210928` as Muffin Data, with th
 ### Cloudflare and operational holds
 
 No authenticated Cloudflare account/API session was available for this cycle. Current subscription, Durable Object capacity/namespaces, live bindings, Access policy, routes, cron, MFA and rollback state are UNKNOWN; prior dashboard observations are historical only. Hostinger's published REST draft schema still lacks a documented parent/thread field; the higher-level `replyTo` example is not a verified REST contract. Keep draft creation and sending fail-closed. Commercial dispatch remains disabled. No messages, invitations, live database/CRM writes, provisioning or expenditure occurred.
+
+
+### Cycle 28 CI follow-up — 17 December 2026
+
+The documentation update reached PR #71 head `70847580ab5b622232f41ea452f0be78300959cf`. CI run [50054463773](https://github.com/muffindataonline/Muffin-Data-Online/actions/runs/50054463773) completed successfully: the Test and build job passed; Promotion gate and ephemeral staging jobs were skipped. The job log reports 269/269 Node tests and 5/5 isolated tests, successful client/SSR build, 50 prerendered pages plus 404 and sitemap, and successful built-site/release checks. During `npm ci`, npm reported 5 advisories (1 moderate, 4 high); the run did not print affected packages and did not fail on this warning. Do not infer these are fixed by PR #72's separate earlier audit. Run `npm audit --json` against the exact combined candidate lockfile and review affected packages before promotion. No source or dependency files were changed for this finding.
