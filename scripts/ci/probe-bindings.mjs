@@ -24,13 +24,16 @@ export async function preflight(environment, env, transport = fetch) {
   const stop = () => { throw Error("Protected Worker binding verification failed"); };
   const founderDigest = env.SHARED_FOUNDER_AUDIENCE_SHA256;
   const developmentAudienceDigest = env.DEVELOPMENT_ACCESS_AUDIENCE_SHA256;
-  const stagingAudienceDigest = env.STAGING_ACCESS_AUDIENCE_SHA256;
+  const stagingAudienceDigest = env.STAGING_ACCESS_AUDIENCE_SHA256 || undefined;
   const expectedDigest = environment === "development" ? developmentAudienceDigest :
     environment === "staging" ? stagingAudienceDigest : undefined;
-  if (!/^[a-f0-9]{64}$/.test(developmentAudienceDigest ?? "") ||
-      !/^[a-f0-9]{64}$/.test(stagingAudienceDigest ?? "") ||
-      !/^[a-f0-9]{64}$/.test(founderDigest ?? "") ||
-      new Set([developmentAudienceDigest, stagingAudienceDigest, founderDigest]).size !== 3 || !expectedDigest) stop();
+  // Development can bootstrap before Staging exists. Staging always checks both pins.
+  const audienceDigests = [founderDigest, developmentAudienceDigest];
+  if (environment !== "development" || stagingAudienceDigest !== undefined) {
+    audienceDigests.push(stagingAudienceDigest);
+  }
+  if (audienceDigests.some(value => !/^[a-f0-9]{64}$/.test(value ?? "")) ||
+      new Set(audienceDigests).size !== audienceDigests.length || !expectedDigest) stop();
   if (!Object.hasOwn(targets, environment) || env.CLOUDFLARE_ACCOUNT_ID !== identity.cloudflareAccountId ||
       !env.CLOUDFLARE_API_TOKEN || env.PROBE_TARGET !== environment) stop();
   probeClient(environment, env);
