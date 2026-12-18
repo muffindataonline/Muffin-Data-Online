@@ -20,6 +20,7 @@ import { sendMail, layout, table, textTable, esc } from "./email";
 import { handleInternalRequest } from "./internal-routes.js";
 import { receiveResendEvent } from "./resend-events.js";
 import { handleStagingEmailDeskStatus, handleWorkflowGateway, STAGING_EMAIL_DESK_STATUS_PATH } from "./workflow-gateway.js";
+import { guardNonProductionRequest } from "./nonproduction-access.js";
 import { receiveHostingerEvent } from "./hostinger-intake.js";
 
 const MAX_BODY = 48 * 1024;
@@ -259,6 +260,11 @@ export default {
     const name = appEnv(env, url.hostname);
     if (!name) return json({ ok: false, error: "unknown_environment" }, 421);
     if (name === "production") return site.fetch(req, env);
+
+    // Dev/staging hosts are private even if a Cloudflare Access policy is missing.
+    // Missing audience/issuer/allowlist configuration fails closed in the verifier.
+    const accessDenied = await guardNonProductionRequest(req, env, fetch);
+    if (accessDenied) return accessDenied;
 
     // https only, on the test site's own host.
     if (url.protocol === "http:" && url.hostname.endsWith(".muffindata.online") && !url.pathname.startsWith("/internal/")) {

@@ -193,6 +193,8 @@ before(async () => {
       OUTREACH_ACCESS_EMAIL_DESK: "synthetic-email-principal",
       OUTREACH_ACCESS_COMMERCIAL_DESK: "synthetic-commercial-principal",
       OUTREACH_ACCESS_EXEC_REPORT: "synthetic-report-principal",
+      NONPROD_ACCESS_ISSUER: issuer, NONPROD_ACCESS_AUDIENCE: audience,
+      NONPROD_ACCESS_EMAILS: "synthetic-operator@example.test",
       OUTREACH_STAGING_SIGNING_KEY: stagingKey,
       PRIVATE_DISPATCH_KEY: privateKey,
     },
@@ -482,6 +484,17 @@ function assertion(principal, extra = {}, signer = keys.privateKey) {
   return payload + "." + sign("RSA-SHA256", Buffer.from(payload), signer).toString("base64url");
 }
 
+function stagingAccessAssertion() {
+  const json = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const header = json({ alg: "RS256", kid: testJwk.kid });
+  const payload = json({
+    iss: issuer, aud: [audience], exp: Math.floor(Date.now() / 1000) + 120,
+    sub: "synthetic-staging-operator", email: "synthetic-operator@example.test",
+  });
+  const input = header + "." + payload;
+  return input + "." + sign("RSA-SHA256", Buffer.from(input), keys.privateKey).toString("base64url");
+}
+
 test("Workers verifies the Access signature and confines each principal to its allowed operations", async () => {
   const gateway = (path, jwt, method = "GET") => runtime.dispatchFetch(origin + "/internal/workflow/" + path, {
     method, headers: { "cf-access-jwt-assertion": jwt, authorization: "Bearer " + emailToken, "x-workflow-id": "muffin-data-email-desk" },
@@ -516,9 +529,13 @@ test("staging accepts signed Email Desk status checks and never reaches a mail p
   const request = async (url, options) => {
     assert.equal(url, endpoint);
     assert.equal(options.redirect, "error");
-    const response = await runtime.dispatchFetch(url, options);
+    const headers = { ...options.headers };
+    if (headers["x-muffin-staging-signature"]) {
+      headers["cf-access-jwt-assertion"] = stagingAccessAssertion();
+    }
+    const response = await runtime.dispatchFetch(url, { ...options, headers });
     if (options.headers["x-muffin-staging-signature"]) {
-      validHeaders = options.headers;
+      validHeaders = headers;
       assert.equal(response.headers.get("Cache-Control"), "no-store");
     }
     return response;

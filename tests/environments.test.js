@@ -4,7 +4,10 @@
  * and never load Google Analytics.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import worker, { appEnv } from "../worker/index.js";
+import actualWorker, { appEnv } from "../worker/index.js";
+import { accessFetch, accessTestBindings, withAccessAssertion } from "./access-fixture.mjs";
+
+const worker = { fetch: async (request, env) => actualWorker.fetch(await withAccessAssertion(request), env) };
 
 const contact = { fullName: "CI Test", email: "ci@example.com", topic: "Data partnership", message: "Pipeline environment test message.", consent: true };
 
@@ -13,6 +16,7 @@ function makeEnv(vars = {}) {
   return {
     inserts,
     APP_ENV: "production",
+    ...accessTestBindings,
     MAIL_FROM: "Muffin Data <noreply@muffindata.online>",
     MAIL_TO: "hello@muffindata.online",
     RESEND_API_KEY: "re_test_key",
@@ -34,7 +38,7 @@ const post = (url, body, origin) =>
 let mail;
 beforeEach(() => {
   mail = vi.fn(async () => new Response("{}", { status: 200 }));
-  vi.stubGlobal("fetch", mail);
+  vi.stubGlobal("fetch", accessFetch(mail));
 });
 afterEach(() => vi.unstubAllGlobals());
 
