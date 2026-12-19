@@ -171,6 +171,18 @@ async function signed(claims = {}, path = "/api/health") {
 }
 const allowed = (req, config = machine) => authorizeNonProductionRequest(req, config, fetchKeys);
 
+test("founder with path app audience is restricted to probe GETs", async () => {
+  const jwt = await makeToken({claims:{aud:[machineAud]}});
+  const check = (path, method="GET", extra={}, token=jwt) => allowed(new Request(base+path,
+    {method, headers:{"cf-access-jwt-assertion":token,...extra}}));
+  assert.equal(await check("/api/health"), true);
+  assert.equal(await check("/release.json"), true);
+  assert.equal(await check("/"), false);
+  assert.equal(await check("/api/health","POST"), false);
+  assert.equal(await check("/api/health","GET",{"x-muffin-probe":"bad"}), false);
+  assert.equal(await check("/api/health","GET",{},await makeToken({claims:{aud:[machineAud],email:"other@example.test"}})),false);
+});
+
 test("service JWT plus proof allows one GET and rejects concurrent replay", async () => {
   const req = await signed();
   assert.deepEqual((await Promise.all([allowed(req), allowed(req.clone())])).sort(), [false, true]);
@@ -307,7 +319,8 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
   const cfg = {...machine,CLOUDFLARE_ACCOUNT_ID:identity.cloudflareAccountId,CLOUDFLARE_API_TOKEN:"fixture",
     PROBE_TARGET:"staging",EXPECTED_PROBE_OBJECT_ID:objectID,EXPECTED_ACCESS_EMAIL:email,EXPECTED_PROBE_AUD:machineAud,
     DEVELOPMENT_ACCESS_AUDIENCE_SHA256:createHash("sha256").update("other-development-test-audience").digest("hex"),
-    STAGING_ACCESS_AUDIENCE_SHA256:createHash("sha256").update(audience).digest("hex")};
+    SHARED_FOUNDER_AUDIENCE_SHA256:createHash("sha256").update(audience).digest("hex"),
+    STAGING_ACCESS_AUDIENCE_SHA256:createHash("sha256").update(machineAud).digest("hex")};
   const values = {APP_ENV:"staging",OUTREACH_SENDING_ENABLED:"false",OUTREACH_GOVERNANCE_ENABLED:"false",
     NONPROD_PROBE_OBJECT_ID:objectID, PRIVATE_DISPATCH_ENABLED:"false", PRIVATE_DISPATCH_MODE:"disabled", NONPROD_ACCESS_EMAILS:email,
     NONPROD_ACCESS_ISSUER:"https://white-sun-f5cf.cloudflareaccess.com",NONPROD_ACCESS_AUDIENCE:audience,
@@ -323,6 +336,9 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     return Response.json({success:true,result:{bindings:list}});
   });
   await run(bindings);
+  for (const pin of [undefined, cfg.STAGING_ACCESS_AUDIENCE_SHA256, "1".repeat(64)])
+    await assert.rejects(run(bindings, {...cfg, SHARED_FOUNDER_AUDIENCE_SHA256:pin}));
+  await assert.rejects(run(bindings, {...cfg, STAGING_ACCESS_AUDIENCE_SHA256:"3".repeat(64)}));
   await assert.rejects(preflight("staging",{...cfg,DEVELOPMENT_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256},
     async()=>Response.json({success:true,result:{bindings}})));
   for(const pin of [undefined,"bad", "0".repeat(64)]) {
@@ -330,15 +346,15 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
   }
   await assert.rejects(preflight("staging",{...cfg,DEVELOPMENT_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256,
     STAGING_ACCESS_AUDIENCE_SHA256:undefined},async()=>Response.json({success:true,result:{bindings}})));
-  const devAudience="development-specific-test-audience";
+  const devAudience="c".repeat(64);
   const devBindings=bindings.map(b=>{
     if(b.name==="APP_ENV") return {...b,text:"development"};
-    if(b.name==="NONPROD_ACCESS_AUDIENCE") return {...b,text:devAudience};
+    if(b.name==="NONPROD_PROBE_AUDIENCE") return {...b,text:devAudience};
     if(b.type==="d1") return {...b,id:"2807f35d-243a-4e3d-b32f-c879310dbd8b"};
     if(b.type==="durable_object_namespace") return {...b,script_name:"muffin-data-probe-nonces-development"};
     return b;
   });
-  const devCfg={...cfg,PROBE_TARGET:"development",DEVELOPMENT_ACCESS_AUDIENCE_SHA256:createHash("sha256").update(devAudience).digest("hex"),
+  const devCfg={...cfg,EXPECTED_PROBE_AUD:devAudience,PROBE_TARGET:"development",DEVELOPMENT_ACCESS_AUDIENCE_SHA256:createHash("sha256").update(devAudience).digest("hex"),
     STAGING_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256};
   await preflight("development",devCfg,async(url,init)=>{
     assert.equal(init.method,"GET");

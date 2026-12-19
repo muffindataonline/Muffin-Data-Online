@@ -53,15 +53,23 @@ export async function authorizeNonProductionRequest(request, env, fetchKeys = gl
     });
     const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
     if (payload.type !== "app" || audiences.length !== 1) return false;
-    if (payload.common_name !== undefined || payload.service_token_id !== undefined || audiences[0] !== audience) {
+    const service = payload.common_name !== undefined || payload.service_token_id !== undefined;
+    if (!service && ["cf-access-client-id", "cf-access-client-secret", "x-muffin-probe"].some(h => request.headers.has(h))) return false;
+    if (service || audiences[0] !== audience) {
       const client = env.NONPROD_PROBE_CLIENT_ID;
       if (!/^[a-f0-9]{64}$/.test(machineAud ?? "") || machineAud === audience || audiences[0] !== machineAud ||
-          !/^[a-f0-9]{32}\.access$/.test(client ?? "") || payload.common_name !== client ||
-          (payload.service_token_id !== undefined && payload.service_token_id !== client) ||
-          payload.email !== undefined || payload.sub !== "" ||
+          !/^[a-f0-9]{32}\.access$/.test(client ?? "") ||
           request.method !== "GET" || request.body || url.protocol !== "https:" || url.port ||
           request.url !== url.origin + url.pathname ||
           !["/release.json", "/api/health", ...(staging ? ["/internal/workflow/outreach/status"] : [])].includes(url.pathname)) return false;
+      // Access issues the narrower app AUD to both policy types. A founder
+      // on this AUD gets only the same GET paths, never general site access.
+      if (!service) {
+        return typeof payload.sub === "string" && payload.sub.length > 0 &&
+          typeof payload.email === "string" && emails.includes(payload.email.toLowerCase());
+      }
+      if (payload.common_name !== client || payload.email !== undefined || payload.sub !== "" ||
+          (payload.service_token_id !== undefined && payload.service_token_id !== client)) return false;
       return await verifyProbe(request, env);
     }
     return typeof payload.sub === "string" && payload.sub.length > 0 &&

@@ -22,13 +22,15 @@ export function verifyRollback(target, version, tree, pin) {
 
 export async function preflight(environment, env, transport = fetch) {
   const stop = () => { throw Error("Protected Worker binding verification failed"); };
+  const founderDigest = env.SHARED_FOUNDER_AUDIENCE_SHA256;
   const developmentAudienceDigest = env.DEVELOPMENT_ACCESS_AUDIENCE_SHA256;
   const stagingAudienceDigest = env.STAGING_ACCESS_AUDIENCE_SHA256;
   const expectedDigest = environment === "development" ? developmentAudienceDigest :
     environment === "staging" ? stagingAudienceDigest : undefined;
   if (!/^[a-f0-9]{64}$/.test(developmentAudienceDigest ?? "") ||
       !/^[a-f0-9]{64}$/.test(stagingAudienceDigest ?? "") ||
-      developmentAudienceDigest === stagingAudienceDigest || !expectedDigest) stop();
+      !/^[a-f0-9]{64}$/.test(founderDigest ?? "") ||
+      new Set([developmentAudienceDigest, stagingAudienceDigest, founderDigest]).size !== 3 || !expectedDigest) stop();
   if (!Object.hasOwn(targets, environment) || env.CLOUDFLARE_ACCOUNT_ID !== identity.cloudflareAccountId ||
       !env.CLOUDFLARE_API_TOKEN || env.PROBE_TARGET !== environment) stop();
   probeClient(environment, env);
@@ -62,14 +64,14 @@ export async function preflight(environment, env, transport = fetch) {
       ((environment === "staging" || map.has("PRIVATE_DISPATCH_MODE")) && plain("PRIVATE_DISPATCH_MODE") !== "disabled") ||
       ((environment === "staging" || map.has("PRIVATE_DISPATCH_ENABLED")) && plain("PRIVATE_DISPATCH_ENABLED") !== "false") ||
       plain("NONPROD_ACCESS_ISSUER") !== "https://white-sun-f5cf.cloudflareaccess.com" ||
-      digest(plain("NONPROD_ACCESS_AUDIENCE")) !== expectedDigest ||
+      digest(plain("NONPROD_ACCESS_AUDIENCE")) !== founderDigest ||
       plain("NONPROD_ACCESS_EMAILS") !== env.EXPECTED_ACCESS_EMAIL ||
       !/^[^@,\s*]+@[^@,\s*]+$/.test(env.EXPECTED_ACCESS_EMAIL ?? "") ||
       !/^[a-f0-9]{64}$/.test(env.EXPECTED_PROBE_OBJECT_ID ?? "") ||
       plain("NONPROD_PROBE_OBJECT_ID") !== env.EXPECTED_PROBE_OBJECT_ID ||
       plain("NONPROD_PROBE_CLIENT_ID") !== env.CF_ACCESS_CLIENT_ID ||
       plain("NONPROD_PROBE_AUDIENCE") !== env.EXPECTED_PROBE_AUD ||
-      !/^[a-f0-9]{64}$/.test(env.EXPECTED_PROBE_AUD ?? "") || digest(env.EXPECTED_PROBE_AUD) === expectedDigest ||
+      !/^[a-f0-9]{64}$/.test(env.EXPECTED_PROBE_AUD ?? "") || digest(env.EXPECTED_PROBE_AUD) !== expectedDigest ||
       map.get("NONPROD_PROBE_KEY")?.type !== "secret_text" ||
       (environment === "staging" && map.get("OUTREACH_STAGING_SIGNING_KEY")?.type !== "secret_text")) stop();
 }
