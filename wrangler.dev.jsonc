@@ -12,6 +12,12 @@
 	"observability": {
 		"enabled": true
 	},
+	// External SQLite coordinator, subject to separate approval. Never auto-provision.
+	"durable_objects": {
+		"bindings": [
+			{ "name": "PROBE_NONCES", "class_name": "ProbeNonces", "script_name": "muffin-data-probe-nonces-development" }
+		]
+	},
 	"assets": {
 		"directory": "./dist",
 		"binding": "ASSETS",
