@@ -1,7 +1,7 @@
 name: Development bootstrap offline security
 on:
   pull_request:
-    branches: [codex/phase7-access-smoke]
+    branches: [codex/phase4-probe-enforcement]
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:

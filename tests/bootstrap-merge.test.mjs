@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,12 @@ const head = make('head', populated, base);
 const unrelated = make('unrelated', populated);
 const wrapper = make('stacked wrapper', populated, root, base);
 const script = fileURLToPath(new URL('../scripts/ci/verify-bootstrap-merge.mjs', import.meta.url));
+
+test('PR #77 listens on the stack trunk and keeps the exact PR identity guard', () => {
+  const yaml = readFileSync(new URL('../.github/workflows/bootstrap-audience-review.yml', import.meta.url), 'utf8');
+  assert.match(yaml, /^on:\s*\n  pull_request:\s*\n    branches: \[codex\/phase4-probe-enforcement\]\s*$/m);
+  assert.match(yaml, /github\.event\.pull_request\.number == 77 &&\s+github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\s+github\.head_ref == 'codex\/dev-bootstrap-audience'/);
+});
 
 const cases = [
   ['accepts exact direct parents', true, [base, head]],
