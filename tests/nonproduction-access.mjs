@@ -368,6 +368,12 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     assert.ok(url.endsWith("/muffin-data-dev/settings"));
     return Response.json({success:true,result:{bindings:devBindings}});
   });
+  const readDevelopmentBindings = async () => Response.json({success:true,result:{bindings:devBindings}});
+  await preflight("development",{...devCfg,STAGING_ACCESS_AUDIENCE_SHA256:""},readDevelopmentBindings);
+  for (const stagingPin of ["invalid",devCfg.DEVELOPMENT_ACCESS_AUDIENCE_SHA256,devCfg.SHARED_FOUNDER_AUDIENCE_SHA256]) {
+    await assert.rejects(preflight("development",{...devCfg,STAGING_ACCESS_AUDIENCE_SHA256:stagingPin},readDevelopmentBindings));
+  }
+  await assert.rejects(preflight("development",{...devCfg,STAGING_ACCESS_AUDIENCE_SHA256:"",DEVELOPMENT_ACCESS_AUDIENCE_SHA256:devCfg.SHARED_FOUNDER_AUDIENCE_SHA256},readDevelopmentBindings));
   await assert.rejects(preflight("development",{...devCfg,
     DEVELOPMENT_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256},async()=>Response.json({success:true,result:{bindings:devBindings}})));
   await assert.rejects(preflight("staging",cfg,async()=>Response.json({success:"false",result:{bindings}}),
