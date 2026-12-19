@@ -287,7 +287,8 @@ export default {
         HOSTINGER_INBOUND_ENABLED: "false",
         HUBSPOT_INBOX_READ_TOKEN: undefined,
       });
-      res = await site.fetch(req, testEnv);
+      // Do not forward Access or proof headers to static asset storage.
+      res = await site.fetch(url.pathname === "/release.json" && req.method === "GET" ? new Request(req.url) : req, testEnv);
     }
     const out = new Response(res.body, res);
     out.headers.set("X-Robots-Tag", "noindex, nofollow");

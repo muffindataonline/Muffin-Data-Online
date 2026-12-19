@@ -13,6 +13,7 @@ import { mailboxWindowOpen } from "../worker/hostinger-mail.js";
 import { verifyHubSpotPortal } from "../worker/hostinger-intake.js";
 import { prepareReply } from "../ops/replies.mjs";
 import { checkStagingEmailDesk } from "../scripts/ci/check-staging-email-desk.mjs";
+import { probeClient } from "../scripts/ci/access-probe.mjs";
 
 const require = createRequire(import.meta.url);
 const requireWrangler = createRequire(require.resolve("wrangler"));
@@ -90,6 +91,7 @@ before(async () => {
     stdin: {
       resolveDir: cwd, loader: "js",
       contents: `
+        export { ProbeNonces } from './worker/probe-nonces.js';
         import { runReply, authorizePost } from './worker/controlled-reply.js';
         import worker from './worker/index.js';
         import { dispatchOutreach, handleInternalRequest } from './worker/internal-routes.js';
@@ -164,7 +166,8 @@ before(async () => {
               return worker.fetch(request, { ...env, DB: undefined });
             }
             if (new URL(request.url).hostname === 'staging.muffindata.online') {
-              return worker.fetch(request, { ...env, APP_ENV: 'staging', DB: undefined });
+              return worker.fetch(request, { ...env, APP_ENV: 'staging', DB: undefined,
+                NONPROD_PROBE_OBJECT_ID: env.PROBE_NONCES.idFromName('muffin-probes:staging').toString() });
             }
             return worker.fetch(request, env);
           },
@@ -177,7 +180,9 @@ before(async () => {
     script: bundled.outputFiles[0].text,
     compatibilityDate: "2025-09-01",
     d1Databases: { DB: "synthetic-test-db", RESTORE: "synthetic-restore-db" },
+    durableObjects: { PROBE_NONCES: { className: "ProbeNonces", useSQLite: true } },
     bindings: {
+      PROBE_ENV: "staging",
       APP_ENV: "production", RESEND_API_KEY: "test-only-value",
       MAIL_FROM: "sender@example.test", MAIL_TO: "team@example.test",
       OUTREACH_GOVERNANCE_ENABLED: "true", OUTREACH_SENDING_ENABLED: "true",
@@ -194,6 +199,8 @@ before(async () => {
       OUTREACH_ACCESS_COMMERCIAL_DESK: "synthetic-commercial-principal",
       OUTREACH_ACCESS_EXEC_REPORT: "synthetic-report-principal",
       NONPROD_ACCESS_ISSUER: issuer, NONPROD_ACCESS_AUDIENCE: audience,
+      NONPROD_PROBE_CLIENT_ID: "a".repeat(32) + ".access", NONPROD_PROBE_KEY: "bc".repeat(32),
+      NONPROD_PROBE_AUDIENCE: "b".repeat(64),
       NONPROD_ACCESS_EMAILS: "synthetic-operator@example.test",
       OUTREACH_STAGING_SIGNING_KEY: stagingKey,
       PRIVATE_DISPATCH_KEY: privateKey,
@@ -484,12 +491,12 @@ function assertion(principal, extra = {}, signer = keys.privateKey) {
   return payload + "." + sign("RSA-SHA256", Buffer.from(payload), signer).toString("base64url");
 }
 
-function stagingAccessAssertion() {
+function stagingAccessAssertion(extra = {}) {
   const json = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const header = json({ alg: "RS256", kid: testJwk.kid });
   const payload = json({
     iss: issuer, aud: [audience], exp: Math.floor(Date.now() / 1000) + 120,
-    sub: "synthetic-staging-operator", email: "synthetic-operator@example.test",
+    type: "app", sub: "synthetic-staging-operator", email: "synthetic-operator@example.test", ...extra,
   });
   const input = header + "." + payload;
   return input + "." + sign("RSA-SHA256", Buffer.from(input), keys.privateKey).toString("base64url");
@@ -520,6 +527,16 @@ test("Workers verifies the Access signature and confines each principal to its a
   assert.equal((await runtime.dispatchFetch(origin + "/internal/outreach/reserve", {
     method: "POST", headers: { authorization: "Bearer " + emailToken },
   })).status, 404);
+});
+
+test("machine status needs Service Auth and the original status HMAC", async () => {
+  const id = "a".repeat(32) + ".access";
+  const jwt = stagingAccessAssertion({ common_name: id, sub: "", type: "app", aud: ["b".repeat(64)], email: undefined });
+  const client = probeClient("staging", { CF_ACCESS_CLIENT_ID: id, CF_ACCESS_CLIENT_SECRET: "synthetic-only-credential", NONPROD_PROBE_KEY: "bc".repeat(32) },
+    (url, options) => runtime.dispatchFetch(url, { ...options, headers: { ...options.headers, "cf-access-jwt-assertion": jwt } }));
+  await checkStagingEmailDesk(stagingKey, client.get);
+  await assert.rejects(checkStagingEmailDesk("fe".repeat(32), client.get), /Signed gateway/);
+  await assert.rejects(checkStagingEmailDesk(stagingKey, (url, opts) => runtime.dispatchFetch(url, opts)), /Signed gateway/);
 });
 
 test("staging accepts signed Email Desk status checks and never reaches a mail provider", async () => {

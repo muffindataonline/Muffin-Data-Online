@@ -28,7 +28,7 @@ W d1 execute DB --remote --config wrangler.staging.jsonc --json --command 'PRAGM
   | jq -e 'length == 1 and .[0].success and .[0].results == []' >/dev/null
 echo 'Staging D1 migration 0010 present, foreign-key violations 0'
 
-# Update only an existing, private staging transport with sending and reads disabled.
+# Inspect existing private dependencies without deploying either Worker.
 transport=muffin-data-outreach-transport-staging
 verify_transport() {
   read_settings "$transport" settings | jq -e '
@@ -39,11 +39,8 @@ verify_transport() {
   read_settings "$transport" subdomain | jq -e '.success and .result.enabled == false and .result.previews_enabled == false' >/dev/null
 }
 verify_transport
-W deploy .release/transport/outreach-transport.js --no-bundle --config wrangler.outreach-transport.jsonc --env staging
-verify_transport
-node --test tests/hostinger-rest.mjs tests/workers-d1.mjs tests/smtp-transport.mjs
+env -u CLOUDFLARE_API_TOKEN node --test tests/hostinger-rest.mjs tests/workers-d1.mjs tests/smtp-transport.mjs
 
-W deploy .release/scheduler/outreach-scheduler.js --no-bundle --config "$config" --env staging
 read_settings "$scheduler" settings | jq -e --arg site "$site" '
   .success and (.result.bindings | length == 2)
   and any(.result.bindings[]; .type == "plain_text" and .name == "PRIVATE_DISPATCH_ENABLED" and .text == "false")
@@ -54,9 +51,9 @@ read_settings "$scheduler" subdomain | jq -e '.success and .result.enabled == fa
 VERSION="$(W deployments status --config "$config" --env staging --json | jq -er '.versions[0] | .version_id // .versionId // .id')"
 
 for path in /internal/workflow/outreach/reserve /internal/workflow/outreach/dispatch /internal/workflow/mail/reply/dispatch; do
-  code="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H 'Authorization: Bearer staging-invalid' "https://staging.muffindata.online$path")"
-  [ "$code" = 404 ] || { echo "::error::Staging dispatch route expected HTTP 404, received $code"; exit 1; }
+  result="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}' -X GET "https://staging.muffindata.online$path")"
+  case "$result" in "401 "|"403 "|"404 "|"302 https://white-sun-f5cf.cloudflareaccess.com/cdn-cgi/access/login/staging.muffindata.online"*) ;; *) echo "::error::Unexpected staging response"; exit 1 ;; esac
 done
-echo "Disabled staging scheduler version $VERSION, zero cron schedules, no provider bindings, dispatch probes HTTP 404"
+echo "Disabled staging scheduler version $VERSION, zero cron schedules, no provider bindings, anonymous GET denied (handler isolation tested offline)"
 echo "version=$VERSION" >> "${GITHUB_OUTPUT:-/dev/null}"
-node --test tests/founder-operations.mjs
+env -u CLOUDFLARE_API_TOKEN node --test tests/founder-operations.mjs

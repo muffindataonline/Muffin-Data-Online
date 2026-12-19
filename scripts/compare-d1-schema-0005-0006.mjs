@@ -49,10 +49,10 @@ export function readSchemaCapture(path) {
   return rows;
 }
 
-export function canonicalSchema() {
+export function canonicalSchema(includeLater = false) {
   const db = new DatabaseSync(":memory:");
   try {
-    for (const file of readdirSync(migrations).filter((name) => /^000[1-6]_.*\.sql$/.test(name)).sort()) {
+    for (const file of readdirSync(migrations).filter((name) => (includeLater ? /^\d+_.+\.sql$/ : /^000[1-6]_.*\.sql$/).test(name)).sort()) {
       db.exec(readFileSync(new URL(file, migrations), "utf8"));
     }
     return db.prepare(schemaQuery).all().map((row) => ({ ...row }));

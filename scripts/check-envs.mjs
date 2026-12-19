@@ -42,6 +42,13 @@ for (const [name, e] of Object.entries(ENVS)) {
   if (c.compatibility_date !== prod?.compatibility_date) errors.push(`${where}: compatibility_date differs from production`);
   if (JSON.stringify(c.compatibility_flags || []) !== JSON.stringify(prod?.compatibility_flags || [])) errors.push(`${where}: compatibility_flags differ from production`);
   if (!c.observability || c.observability.enabled !== true) errors.push(`${where}: observability must stay enabled`);
+  const nonces = c.durable_objects?.bindings ?? [];
+  if (name === "production" ? nonces.length !== 0 :
+      nonces.length !== 1 || nonces[0].name !== "PROBE_NONCES" ||
+      nonces[0].class_name !== "ProbeNonces" || nonces[0].environment ||
+      nonces[0].script_name !== "muffin-data-probe-nonces-" + name) {
+    errors.push(where + ": unverified nonce coordinator binding");
+  }
   const vars = c.vars || {};
   if (vars.APP_ENV !== e.appEnv) errors.push(`${where}: expected APP_ENV ${e.appEnv}`);
   for (const toggle of ["OUTREACH_GOVERNANCE_ENABLED", "OUTREACH_SENDING_ENABLED", "RESEND_DELIVERY_TRACKING_ENABLED", "HOSTINGER_INBOUND_ENABLED"]) {

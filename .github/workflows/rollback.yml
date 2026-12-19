@@ -14,6 +14,10 @@ on:
         description: Worker version ID to restore (blank = the version before the current one)
         type: string
         required: false
+      previous_tree:
+        description: Required for nonproduction, full release tree of the approved rollback version
+        type: string
+        required: false
       reason:
         description: Why
         type: string
@@ -35,11 +39,30 @@ jobs:
       name: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts --no-audit
+      - name: Check current protected bindings before rollback
+        if: inputs.environment != 'production'
+        env:
+          TARGET: ${{ inputs.environment }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          APPROVED_ROLLBACK: ${{ vars.APPROVED_ROLLBACK }}
+          VERSION_ID: ${{ inputs.version_id }}
+          PREVIOUS_TREE: ${{ inputs.previous_tree }}
+          PROBE_TARGET: ${{ vars.PROBE_TARGET }}
+          EXPECTED_PROBE_OBJECT_ID: ${{ vars.EXPECTED_PROBE_OBJECT_ID }}
+          EXPECTED_PROBE_AUD: ${{ secrets.EXPECTED_PROBE_AUD }}
+          EXPECTED_ACCESS_EMAIL: ${{ secrets.EXPECTED_ACCESS_EMAIL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
+        run: node scripts/ci/probe-bindings.mjs "$TARGET" --rollback
       - name: Roll back
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -47,6 +70,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
           TARGET: ${{ inputs.environment }}
           VERSION_ID: ${{ inputs.version_id }}
+          PREVIOUS_TREE: ${{ inputs.previous_tree }}
           REASON: ${{ inputs.reason }}
         run: |
           case "$TARGET" in
@@ -55,8 +79,39 @@ jobs:
             production)  CONFIG=wrangler.jsonc; HOST=www.muffindata.online ;;
           esac
           node scripts/check-envs.mjs --env="$TARGET"
+          if [ "$TARGET" != production ]; then
+            [[ "$VERSION_ID" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ && "$PREVIOUS_TREE" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          fi
           echo "Before:"; npx --no-install wrangler deployments status --config "$CONFIG"
           npx --no-install wrangler rollback ${VERSION_ID:+"$VERSION_ID"} --config "$CONFIG" --message "$REASON (by $GITHUB_ACTOR, run $GITHUB_RUN_ID)" --yes
           echo "After:"; npx --no-install wrangler deployments status --config "$CONFIG"
           sleep 15
-          echo "Live release:"; curl -sS "https://$HOST/release.json?ci=$(date +%s)" || echo "(this version predates /release.json)"
+          if [ "$TARGET" = production ]; then
+            curl -fsS "https://$HOST/release.json?ci=$(date +%s)" | jq -er '.tree'
+          else
+            npx --no-install wrangler deployments status --config "$CONFIG" --json | jq -e --arg id "$VERSION_ID" '
+              (.versions | length == 1) and ((.versions[0] | .version_id // .versionId // .id) == $id)' >/dev/null
+          fi
+      - name: Recheck restored bindings
+        if: inputs.environment != 'production'
+        env:
+          TARGET: ${{ inputs.environment }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROBE_TARGET: ${{ vars.PROBE_TARGET }}
+          EXPECTED_PROBE_OBJECT_ID: ${{ vars.EXPECTED_PROBE_OBJECT_ID }}
+          EXPECTED_PROBE_AUD: ${{ secrets.EXPECTED_PROBE_AUD }}
+          EXPECTED_ACCESS_EMAIL: ${{ secrets.EXPECTED_ACCESS_EMAIL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
+        run: node scripts/ci/probe-bindings.mjs "$TARGET"
+      - name: Verify authenticated rollback release
+        if: inputs.environment != 'production'
+        env:
+          TARGET: ${{ inputs.environment }}
+          TREE: ${{ inputs.previous_tree }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
+        run: node scripts/ci/access-probe.mjs "$TARGET" "$TREE"
