@@ -1,4 +1,5 @@
 import "./probe-recovery.mjs";
+import "./phase7-smoke.mjs";
 import { probeClient, preflightAccess, smoke } from "../scripts/ci/access-probe.mjs";
 import { preflight, verifyRollback } from "../scripts/ci/probe-bindings.mjs";
 import { readFileSync } from "node:fs";
@@ -227,9 +228,9 @@ test("smoke checks issue exactly two isolated GETs and stop on redirect or stale
     await smoke(stage,tree,machine,async (url,init) => {
       assert.equal(init.method,"GET");
       assert.equal(init.body, undefined);
-      assert.equal(init.redirect,"error");
+      assert.equal(init.redirect,"manual");
       seen.push(url);
-      return Response.json({tree,ok:true,service:"muffin-data"},{headers:{"x-muffindata-env":stage,"x-robots-tag":"noindex"}});
+      return Response.json({app:"muffin-data",commit:"b".repeat(40),tree,ok:true,service:"muffin-data"},{headers:{"x-muffindata-env":stage,"x-robots-tag":"noindex"}});
     });
     assert.deepEqual(seen,[host+"/release.json",host+"/api/health"]);
   }
@@ -263,7 +264,7 @@ test("authenticated preflight requires bad MAC denial, success and timely replay
       seen.push({url,init});
       assert.equal(init.method,"GET");
       assert.equal(init.body,undefined);
-      assert.equal(init.redirect,"error");
+      assert.equal(init.redirect,"manual");
       assert.equal(new URL(url).pathname,"/api/health");
       assert.equal(init.headers["CF-Access-Client-Id"],clientId);
       assert.equal(init.headers["CF-Access-Client-Secret"],machine.CF_ACCESS_CLIENT_SECRET);

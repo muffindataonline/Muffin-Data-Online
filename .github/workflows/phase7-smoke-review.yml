@@ -1,0 +1,33 @@
+name: Phase 7 smoke security
+on:
+  pull_request:
+    branches: [codex/phase4-probe-enforcement]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/phase7-access-smoke'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Confirm tested candidate parents
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          test "$(git cat-file -p HEAD | awk '/^parent / {print $2}' | xargs)" = "$BASE $HEAD"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/check-envs.mjs --env=development
+      - name: Synthetic Access, replay, disposable schema and rollback checks
+        run: bash -n scripts/ci/smoke-test.sh && node --test --test-reporter=spec tests/nonproduction-access.mjs
