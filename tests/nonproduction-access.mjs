@@ -1,4 +1,5 @@
 import "./probe-recovery.mjs";
+import "./phase7-smoke.mjs";
 import { probeClient, preflightAccess, smoke } from "../scripts/ci/access-probe.mjs";
 import { preflight, verifyRollback } from "../scripts/ci/probe-bindings.mjs";
 import { readFileSync } from "node:fs";
@@ -227,9 +228,9 @@ test("smoke checks issue exactly two isolated GETs and stop on redirect or stale
     await smoke(stage,tree,machine,async (url,init) => {
       assert.equal(init.method,"GET");
       assert.equal(init.body, undefined);
-      assert.equal(init.redirect,"error");
+      assert.equal(init.redirect,"manual");
       seen.push(url);
-      return Response.json({tree,ok:true,service:"muffin-data"},{headers:{"x-muffindata-env":stage,"x-robots-tag":"noindex"}});
+      return Response.json({app:"muffin-data",commit:"b".repeat(40),tree,ok:true,service:"muffin-data"},{headers:{"x-muffindata-env":stage,"x-robots-tag":"noindex"}});
     });
     assert.deepEqual(seen,[host+"/release.json",host+"/api/health"]);
   }
@@ -254,7 +255,8 @@ test("workflow and direct deploy both require pre-deployment Access preflight", 
   assert.ok(gate>=0 && deploy>gate);
 });
 
-test("authenticated preflight performs one health-only GET and accepts the exact expected environment response", async () => {
+const denial = () => new Response(null,{status:401,headers:{"x-muffin-probe-denied":"1"}});
+test("authenticated preflight requires bad MAC denial, success and timely replay denial on health only", async () => {
   for (const environment of ["development","staging"]) {
     const seen=[];
     const host=environment==="staging"?"https://staging.muffindata.online":"https://dev.muffindata.online";
@@ -262,15 +264,18 @@ test("authenticated preflight performs one health-only GET and accepts the exact
       seen.push({url,init});
       assert.equal(init.method,"GET");
       assert.equal(init.body,undefined);
-      assert.equal(init.redirect,"error");
+      assert.equal(init.redirect,"manual");
       assert.equal(new URL(url).pathname,"/api/health");
       assert.equal(init.headers["CF-Access-Client-Id"],clientId);
       assert.equal(init.headers["CF-Access-Client-Secret"],machine.CF_ACCESS_CLIENT_SECRET);
       assert.match(init.headers["x-muffin-probe"],/^\d+\.[a-f0-9]{32}\.[a-f0-9]{64}$/);
+      if (seen.length !== 2) return denial();
       return Response.json({ok:true,service:"muffin-data",time:new Date().toISOString()},
         {headers:{"x-muffindata-env":environment,"x-robots-tag":"noindex","content-type":"application/json"}});
     }),true);
-    assert.equal(seen.length,1);
+    assert.equal(seen.length,3);
+    const proofs=seen.map(x=>x.init.headers["x-muffin-probe"]);
+    assert.ok(proofs[0] !== proofs[1] && proofs[1] === proofs[2]);
     assert.equal(seen[0].url,host+"/api/health");
   }
 });
@@ -301,7 +306,8 @@ test("expired or revoked credentials, unexpected HTTP results and response bodie
     Response.json(good,{headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}}),
     new Response("not-json",{status:200,headers:{"content-type":"text/html","x-muffindata-env":"development","x-robots-tag":"noindex"}}),
   ]) {
-    await assert.rejects(preflightAccess("development",machine,async()=>response));
+    let count=0;
+    await assert.rejects(preflightAccess("development",machine,async()=>++count===1?denial():response));
   }
 });
 
@@ -309,10 +315,11 @@ test("preflight never targets submission, dispatch, CRM or calendar operations",
   const seen=[];
   await preflightAccess("staging",machine,async(url,init)=>{
     seen.push([url,init.method]);
+    if (seen.length !== 2) return denial();
     return Response.json({ok:true,service:"muffin-data",time:new Date().toISOString()},
       {headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}});
   });
-  assert.deepEqual(seen,[["https://staging.muffindata.online/api/health","GET"]]);
+  assert.deepEqual(seen,Array(3).fill(["https://staging.muffindata.online/api/health","GET"]));
 });
 
 test("deployment preflight pins environment, account, D1, audience, identity, disabled flags and secret types", async () => {
@@ -361,6 +368,12 @@ test("deployment preflight pins environment, account, D1, audience, identity, di
     assert.ok(url.endsWith("/muffin-data-dev/settings"));
     return Response.json({success:true,result:{bindings:devBindings}});
   });
+  const readDevelopmentBindings = async () => Response.json({success:true,result:{bindings:devBindings}});
+  await preflight("development",{...devCfg,STAGING_ACCESS_AUDIENCE_SHA256:""},readDevelopmentBindings);
+  for (const stagingPin of ["invalid",devCfg.DEVELOPMENT_ACCESS_AUDIENCE_SHA256,devCfg.SHARED_FOUNDER_AUDIENCE_SHA256]) {
+    await assert.rejects(preflight("development",{...devCfg,STAGING_ACCESS_AUDIENCE_SHA256:stagingPin},readDevelopmentBindings));
+  }
+  await assert.rejects(preflight("development",{...devCfg,STAGING_ACCESS_AUDIENCE_SHA256:"",DEVELOPMENT_ACCESS_AUDIENCE_SHA256:devCfg.SHARED_FOUNDER_AUDIENCE_SHA256},readDevelopmentBindings));
   await assert.rejects(preflight("development",{...devCfg,
     DEVELOPMENT_ACCESS_AUDIENCE_SHA256:cfg.STAGING_ACCESS_AUDIENCE_SHA256},async()=>Response.json({success:true,result:{bindings:devBindings}})));
   await assert.rejects(preflight("staging",cfg,async()=>Response.json({success:"false",result:{bindings}}),
@@ -621,4 +634,39 @@ test("client rotation rejects old proofs even when the HMAC key has not changed"
   stale.headers.set("x-muffin-probe",proof.headers.get("x-muffin-probe"));
   assert.equal(await allowed(stale,next),false);
   assert.equal(await allowed(fresh,next),true);
+});
+
+test("preflight rejects permissive legacy health, edge-only denial and ignored replay",async()=>{
+  const ok=()=>Response.json({ok:true,service:"muffin-data",time:new Date().toISOString()},
+    {headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}});
+  for (const responses of [[ok],[()=>new Response(null,{status:401})],[denial,ok,ok]]) {
+    await assert.rejects(preflightAccess("staging",machine,async()=>responses.shift()()),/preflight failed/);
+  }
+});
+
+test("preflight accepts real synthetic guard with fresh proof and atomic replay denial",async()=>{
+  const jwt=await makeToken({claims:service});
+  const results=[];
+  await preflightAccess("staging",machine,async(url,init)=>{
+    const req=new Request(url,init);
+    req.headers.set("cf-access-jwt-assertion",jwt);
+    const denied=await guardNonProductionRequest(req,machine,fetchKeys);
+    results.push(denied?.status??200);
+    return denied??Response.json({ok:true,service:"muffin-data",time:new Date().toISOString()},
+      {headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}});
+  });
+  assert.deepEqual(results,[401,200,401]);
+});
+
+test("rollback and release CLI refuse legacy health before accepting release metadata",async()=>{
+  const {verifyRelease}=await import("../scripts/ci/access-probe.mjs");
+  const seen=[];
+  const transport=async url=>{
+    seen.push(new URL(url).pathname);
+    return Response.json({ok:true,service:"muffin-data",time:new Date().toISOString()},
+      {headers:{"x-muffindata-env":"staging","x-robots-tag":"noindex"}});
+  };
+  await assert.rejects(verifyRelease("staging","bad",machine,transport),/Missing release tree/);
+  await assert.rejects(verifyRelease("staging","a".repeat(40),machine,transport),/preflight failed/);
+  assert.deepEqual(seen,["/api/health"]);
 });
