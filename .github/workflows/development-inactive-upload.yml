@@ -55,7 +55,7 @@ jobs:
       - name: Upload inactive versions and verify baseline
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEV_WORKER_UPLOAD_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
           EXPECTED_PROBE_AUD: ${{ secrets.EXPECTED_PROBE_AUD }}
