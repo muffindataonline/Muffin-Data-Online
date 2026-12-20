@@ -1,0 +1,103 @@
+[
+  {
+    "name": "APP_ENV",
+    "type": "plain_text",
+    "value": "development"
+  },
+  {
+    "name": "OUTREACH_GOVERNANCE_ENABLED",
+    "type": "plain_text",
+    "value": "false"
+  },
+  {
+    "name": "OUTREACH_SENDING_ENABLED",
+    "type": "plain_text",
+    "value": "false"
+  },
+  {
+    "name": "RESEND_DELIVERY_TRACKING_ENABLED",
+    "type": "plain_text",
+    "value": "false"
+  },
+  {
+    "name": "HOSTINGER_INBOUND_ENABLED",
+    "type": "plain_text",
+    "value": "false"
+  },
+  {
+    "name": "MAIL_FROM",
+    "type": "plain_text",
+    "value": "Muffin Data <noreply@muffindata.online>"
+  },
+  {
+    "name": "MAIL_TO",
+    "type": "plain_text",
+    "value": "hello@muffindata.online"
+  },
+  {
+    "name": "ALLOWED_ORIGINS",
+    "type": "plain_text",
+    "value": "https://dev.muffindata.online"
+  },
+  {
+    "name": "NONPROD_ACCESS_ISSUER",
+    "type": "plain_text",
+    "value": "https://white-sun-f5cf.cloudflareaccess.com"
+  },
+  {
+    "name": "NONPROD_ACCESS_AUDIENCE",
+    "type": "plain_text",
+    "source": "Cloudflare shared app AUD",
+    "sha256Pin": "becc39b97ba6a88519a4b9a7f2cdef5499e751d6ba127d270c5ed4ac953c6f29"
+  },
+  {
+    "name": "NONPROD_ACCESS_EMAILS",
+    "type": "plain_text",
+    "source": "development/EXPECTED_ACCESS_EMAIL"
+  },
+  {
+    "name": "NONPROD_PROBE_CLIENT_ID",
+    "type": "plain_text",
+    "source": "development/CF_ACCESS_CLIENT_ID",
+    "tokenId": "7fa166b3-6c0f-4d4a-b12b-4b7dec4fe31c"
+  },
+  {
+    "name": "NONPROD_PROBE_AUDIENCE",
+    "type": "plain_text",
+    "source": "development/EXPECTED_PROBE_AUD",
+    "sha256Pin": "567c7ff7e3de852bee76484a35f3e77d3a383b65b74b582dca7ba183c9f833ec"
+  },
+  {
+    "name": "NONPROD_PROBE_OBJECT_ID",
+    "type": "plain_text",
+    "value": "cdbcc3a83ec61c19f0da34513263887047fbe5b80856146410a96517c196a490"
+  },
+  {
+    "name": "NONPROD_PROBE_KEY",
+    "type": "secret_text",
+    "source": "development/NONPROD_PROBE_KEY"
+  },
+  {
+    "name": "ASSETS",
+    "type": "assets",
+    "configuration": {
+      "directory": "./dist",
+      "binding": "ASSETS",
+      "not_found_handling": "404-page",
+      "html_handling": "drop-trailing-slash",
+      "run_worker_first": true
+    }
+  },
+  {
+    "name": "DB",
+    "type": "d1",
+    "id": "2807f35d-243a-4e3d-b32f-c879310dbd8b"
+  },
+  {
+    "name": "PROBE_NONCES",
+    "type": "durable_object_namespace",
+    "script": "muffin-data-probe-nonces-development",
+    "className": "ProbeNonces",
+    "namespaceId": "2ec4068cb62a4ca7850a83e160c9cda1"
+  }
+]
