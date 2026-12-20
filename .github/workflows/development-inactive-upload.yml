@@ -1,0 +1,67 @@
+name: Development inactive version upload
+on:
+  workflow_dispatch:
+    inputs:
+      review_manifest_sha256:
+        description: Independently approved upload manifest SHA-256
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy-development
+  cancel-in-progress: false
+jobs:
+  upload:
+    if: github.repository == 'muffindataonline/Muffin-Data-Online' && github.ref == 'refs/heads/develop' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: development
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.16.0
+      - name: Verify manifest and download immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA256: ${{ inputs.review_manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          manifest=ops/development-inactive-upload.json
+          [[ "$APPROVED_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$APPROVED_SHA256" "$manifest" | sha256sum -c -
+          test "$(jq -r .artifactId "$manifest")" = 17309675648
+          printf '%s  package-lock.json\n' "$(jq -er .lockfileSha256 "$manifest")" | sha256sum -c -
+          jq -er '.versions[] | "\(.sha256)  \(.manifest)"' "$manifest" | sha256sum -c -
+          printf '%s  %s\n' "$(jq -er .assets.sha256 "$manifest")" "$(jq -er .assets.path "$manifest")" | sha256sum -c -
+          printf '%s  %s\n' "$(jq -er .cloudflareAssets.sha256 "$manifest")" "$(jq -er .cloudflareAssets.path "$manifest")" | sha256sum -c -
+          printf '%s  %s\n' "$(jq -er .bindingManifest.sha256 "$manifest")" "$(jq -er .bindingManifest.path "$manifest")" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17309675648/zip" > "$RUNNER_TEMP/muffin-release.zip"
+          printf '%s  %s\n' "$(jq -er .zipSha256 "$manifest")" "$RUNNER_TEMP/muffin-release.zip" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/muffin-artifact"
+          unzip -q "$RUNNER_TEMP/muffin-release.zip" -d "$RUNNER_TEMP/muffin-artifact"
+          TREE="$(jq -er .tree "$manifest")" EXPECTED_SHA256="$(jq -er .tarSha256 "$manifest")" \
+            bash scripts/ci/verify-release.sh "$RUNNER_TEMP/muffin-artifact"
+          test "$(jq -er .commit dist/release.json)" = "$(jq -er .commit "$manifest")"
+          test "$(jq -er .build_run_id dist/release.json)" = 50487249636
+          printf '%s  .release/worker/index.js\n' "$(jq -er .workerSha256 "$manifest")" | sha256sum -c -
+          node ops/verify-development-assets.mjs
+      - name: Prepare locked toolchain without release secrets
+        run: npm ci --ignore-scripts
+      - name: Upload inactive versions and verify baseline
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          NONPROD_PROBE_KEY: ${{ secrets.NONPROD_PROBE_KEY }}
+          EXPECTED_PROBE_AUD: ${{ secrets.EXPECTED_PROBE_AUD }}
+          EXPECTED_ACCESS_EMAIL: ${{ secrets.EXPECTED_ACCESS_EMAIL }}
+          PROBE_TARGET: ${{ vars.PROBE_TARGET }}
+          EXPECTED_PROBE_OBJECT_ID: ${{ vars.EXPECTED_PROBE_OBJECT_ID }}
+          SHARED_FOUNDER_AUDIENCE_SHA256: ${{ vars.SHARED_FOUNDER_AUDIENCE_SHA256 }}
+          DEVELOPMENT_ACCESS_AUDIENCE_SHA256: ${{ vars.DEVELOPMENT_ACCESS_AUDIENCE_SHA256 }}
+        run: node ops/development-inactive-upload.mjs

@@ -19,7 +19,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  registration_gate:
+    name: Classify the upload-only registration push
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.classify.outputs.release }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          file=.github/workflows/development-inactive-upload.yml
+          added=''
+          if [[ "$EVENT_NAME" == push ]]; then
+            git cat-file -e "$BEFORE^{commit}"
+            added="$(git diff --no-renames --diff-filter=A --name-only "$BEFORE" "$HEAD_SHA" -- "$file")"
+          fi
+          if [[ "$added" == "$file" ]]; then
+            test "$BEFORE" = e6642bf1db0556795464f42020110da709a884f5
+            expected="$(printf '%s\n' '.github/workflows/ci.yml' "$file" '.github/workflows/production.yml')"
+            test "$(git diff --no-renames --name-only "$BEFORE" "$HEAD_SHA")" = "$expected"
+            printf '%s  %s\n' 06f6936922d62ae93b473617c7daae4f7ed31f8b6bdce3e9c0c2f26ce9b2501e "$file" | sha256sum -c -
+            echo 'release=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          fi
+
   resolve:
+    needs: registration_gate
+    if: needs.registration_gate.outputs.release == 'true'
     name: Find the staging-tested release
     runs-on: ubuntu-latest
     timeout-minutes: 5

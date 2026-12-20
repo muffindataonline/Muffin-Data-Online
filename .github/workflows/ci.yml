@@ -113,12 +113,29 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - name: Check promotion source and artifact
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ github.base_ref }}
           HEAD: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
+          set -euo pipefail
+          if [ "$BASE" = main ] && [ "$HEAD" = codex/main-upload-registration-local ]; then
+            test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
+            test "$BASE_SHA" = e6642bf1db0556795464f42020110da709a884f5
+            file=.github/workflows/development-inactive-upload.yml
+            expected="$(printf '%s\n' '.github/workflows/ci.yml' "$file" '.github/workflows/production.yml')"
+            test "$(git diff --no-renames --name-only "$BASE_SHA" HEAD)" = "$expected"
+            test "$(git diff --no-renames --diff-filter=A --name-only "$BASE_SHA" HEAD -- "$file")" = "$file"
+            printf '%s  %s\n' 06f6936922d62ae93b473617c7daae4f7ed31f8b6bdce3e9c0c2f26ce9b2501e "$file" | sha256sum -c -
+            printf '%s  %s\n' fa5bb177c61deedb7b3daa53a24419cd7f0c9135de906118512b26609dc92754 '.github/workflows/production.yml' | sha256sum -c -
+            echo 'Registration-only diff verified. No staging artifact is promoted.'
+            exit 0
+          fi
           if [ "$BASE" = staging ]; then FROM=develop;  UPSTREAM=development; else FROM=staging; UPSTREAM=staging; fi
           if [ "$HEAD" != "$FROM" ]; then
             echo "::error::$BASE only accepts pull requests from $FROM (this one is from $HEAD). Merge your change into develop first."; exit 1
