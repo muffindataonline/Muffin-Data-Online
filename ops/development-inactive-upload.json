@@ -1,0 +1,73 @@
+{
+  "account": "ae15894c15258b20de48c9e9c524f21d",
+  "worker": "muffin-data-dev",
+  "workerId": "60fb6ca74c084efc804a055e3b343364",
+  "baseline": "4d97ae1e-b5d2-4c7f-a88a-1b4037e75714",
+  "latestBeforeUpload": "4a04a959-ea65-4d04-b108-e2eb10e3cbfe",
+  "commit": "f5477f8884e29e64717f9c29f724c7b8572fdd5d",
+  "tree": "91c64cc9aa68067500200edb540a1768ac462a63",
+  "artifactId": 17309675648,
+  "zipSha256": "755f3f8ed887a6bc44e55995dcf4951a62b364aff1b5ec1641504b24e1a3deee",
+  "tarSha256": "0de809afcab2149d73008138655497f620dfbb97825664ccfb613e8a90f47580",
+  "workerSha256": "4896cedefe2edfc581daa362943eb71324b0943dffeb413791279cc148ded43d",
+  "namespace": "2ec4068cb62a4ca7850a83e160c9cda1",
+  "objectId": "cdbcc3a83ec61c19f0da34513263887047fbe5b80856146410a96517c196a490",
+  "database": "2807f35d-243a-4e3d-b32f-c879310dbd8b",
+  "founderApp": "949880b8-d0fd-4f10-b46f-056501c3351e",
+  "probeApp": "9852ad42-0809-46ce-a640-36e0958b6c73",
+  "token": "7fa166b3-6c0f-4d4a-b12b-4b7dec4fe31c",
+  "parked": "probe-rehearsal-b.muffindata.online",
+  "issuer": "https://white-sun-f5cf.cloudflareaccess.com",
+  "founderPin": "becc39b97ba6a88519a4b9a7f2cdef5499e751d6ba127d270c5ed4ac953c6f29",
+  "probePin": "567c7ff7e3de852bee76484a35f3e77d3a383b65b74b582dca7ba183c9f833ec",
+  "versions": [
+    {
+      "role": "guarded-bootstrap",
+      "tag": "guarded-bootstrap-f5477f8",
+      "manifest": "ops/guarded-bootstrap.json",
+      "sha256": "acd5f893c5135e725520031c12c830290b2e6ff88d2981e6a31300c5a987dd15"
+    },
+    {
+      "role": "configuration-recovery-only",
+      "tag": "guarded-config-recovery-f5477f8",
+      "manifest": "ops/configuration-recovery-only.json",
+      "sha256": "81155639e389d80ae270fe6924e7de64ee28fbfc47563ddd12a595a911c7eea9"
+    }
+  ],
+  "assets": {
+    "path": "ops/development-assets.sha256.json",
+    "count": 132,
+    "sha256": "36a64cc0768c2dc53703c25cb888691089d3dd14f56354a835624c14a498262b"
+  },
+  "reviewPacketSha256": "277b56c35baa8e866cfb93d597e761005d065cf328f56d9bfd67981cc794680f",
+  "firstInstallationSha256": "2544e8aa634d7a700865bd1212619f92abf197a54e18033a0ae06f9e0722b3cf",
+  "lockfileSha256": "326c739d9b0e8f53f5ddd2208dd3d5d6da302794ab7a1cedbed1fa1b3ec26a03",
+  "cloudflareAssets": {
+    "path": "ops/development-assets.cloudflare.json",
+    "count": 131,
+    "sha256": "d15495930b487cd3fedd4152e616f4b4cf04babd1f6da050e1934b6de76332c4",
+    "headersSha256": "61cd66f55a11a2d22870b22755e92083bb48948d82cda7f83878a2844e59a5b0",
+    "algorithm": "BLAKE3 of base64 bytes followed by extension without dot; first 32 hex characters"
+  },
+  "bindingManifest": {
+    "path": "ops/development-bindings.review.json",
+    "count": 18,
+    "sha256": "cf9a4f9cbba58d6a866dc2b6a9d844966fb3af32cacfcb031fb077fa9ce52954"
+  },
+  "runtime": {
+    "sourceEntry": "worker/index.js",
+    "releaseEntry": ".release/worker/index.js",
+    "compatibilityDate": "2025-09-01",
+    "compatibilityFlags": [
+      "nodejs_compat"
+    ],
+    "assets": {
+      "directory": "./dist",
+      "binding": "ASSETS",
+      "not_found_handling": "404-page",
+      "html_handling": "drop-trailing-slash",
+      "run_worker_first": true
+    },
+    "sourceConfigSha256": "4d5f22e73fb930a8cd4e060e8c85494805db4d6509f800643d72e08fe73305fd"
+  }
+}

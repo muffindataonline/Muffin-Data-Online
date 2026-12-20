@@ -1,0 +1,526 @@
+{
+  "/404.html": {
+    "hash": "37ee56427ee9e78b0e4a65843a003a87",
+    "size": 16201
+  },
+  "/about/index.html": {
+    "hash": "268c783c71779b6058cf9a33303c3af2",
+    "size": 23303
+  },
+  "/ai-developers/index.html": {
+    "hash": "58c5b2ca7affe11e2f6e0c832cc5f73f",
+    "size": 72136
+  },
+  "/apple-touch-icon.png": {
+    "hash": "1f786c9635a7edbaa48d07e3f5e24417",
+    "size": 10381
+  },
+  "/assets/About-BBavHAvb.js": {
+    "hash": "92231c30173a0b0f1aee840c0180357e",
+    "size": 5044
+  },
+  "/assets/AiDevelopers-DB2g1eoA.js": {
+    "hash": "330ac48cea7d1c8a9db18e5a340437aa",
+    "size": 5303
+  },
+  "/assets/Article-De_nl40x.js": {
+    "hash": "3ab28ca2222e076ce7676206530ed730",
+    "size": 2825
+  },
+  "/assets/Button-nLI6Uso-.js": {
+    "hash": "08ffabf720c204e76073c0a68b2ec14b",
+    "size": 4496
+  },
+  "/assets/CheckList-nMhSAmPi.js": {
+    "hash": "9877bbf45241e78c51f738e8d6603641",
+    "size": 735
+  },
+  "/assets/Contact-DmtbQfz3.js": {
+    "hash": "a3b903c5f5145c9ccc9c13d6bcc4ee82",
+    "size": 5971
+  },
+  "/assets/CookiePolicy-DbfXqN_g.js": {
+    "hash": "3aa99f92d401b34cbc4fcd1eabec0b10",
+    "size": 2237
+  },
+  "/assets/DataAcquisitionPolicy-DTrtOqtH.js": {
+    "hash": "b11c92a153833a9aaf187e3e89b45018",
+    "size": 7818
+  },
+  "/assets/DataPartners-CTh7j4nO.js": {
+    "hash": "b63c1a367310f67c7b1a78470db89026",
+    "size": 8627
+  },
+  "/assets/DataSubmissionTerms-qY9ag7nJ.js": {
+    "hash": "8f686904ce7651110028fea2baeee9de",
+    "size": 4182
+  },
+  "/assets/ExclusivityAgreement-DFp-ND3O.js": {
+    "hash": "611b89897b983f324b67d2bf36b34064",
+    "size": 4750
+  },
+  "/assets/Faq-QNzggAgB.js": {
+    "hash": "f467ade0fd17ffb76003781a05120e85",
+    "size": 2252
+  },
+  "/assets/FinalCta-CGNhoa_x.js": {
+    "hash": "e4776a3a493df4f0f7063143a730ba26",
+    "size": 1176
+  },
+  "/assets/GetEvaluation-KwsEMpdh.js": {
+    "hash": "62cf99481a1ff3fac706ba101ad6ca3a",
+    "size": 5985
+  },
+  "/assets/GlobalDataAcquisition-BSL2lp2T.js": {
+    "hash": "82de744118b1ac0cca646e651ca17c7a",
+    "size": 4635
+  },
+  "/assets/Guide-BWOB9tfA.js": {
+    "hash": "8be2b501b22dbfe1b16aa1e3e619fad0",
+    "size": 30071
+  },
+  "/assets/HowItWorks-DcbWqZrg.js": {
+    "hash": "9f886fc560847c2b0c80244b8fae7460",
+    "size": 1731
+  },
+  "/assets/Industries-CeMXc_3N.js": {
+    "hash": "1ada6d2a83e510582b1a3542c0f0076e",
+    "size": 3867
+  },
+  "/assets/IndustryDetail-DPcm3ytN.js": {
+    "hash": "d3a7fe4fd7ae32489081924a110da1eb",
+    "size": 6285
+  },
+  "/assets/Insights-QSVO-ttD.js": {
+    "hash": "adbd6faaa5412d1a7e055e9f3b432259",
+    "size": 1874
+  },
+  "/assets/LegalLayout-swckfGQQ.js": {
+    "hash": "929959802841c436346a8e7d36342d71",
+    "size": 1658
+  },
+  "/assets/NotFound-CxHCnC7G.js": {
+    "hash": "a2c5cefa7ce1d4c7e2fa5d35ed82c122",
+    "size": 805
+  },
+  "/assets/PageHero-4o3FQJA2.js": {
+    "hash": "4c7c1ae68315802ad4ed9bc0a11fd360",
+    "size": 1765
+  },
+  "/assets/Privacy-CivmIJhX.js": {
+    "hash": "737fb3955523304cf3a1d8603b2953dc",
+    "size": 6901
+  },
+  "/assets/SectionHeading-CnZvaE29.js": {
+    "hash": "72fd280d895fddef5c3c2d9c4fc9dfdc",
+    "size": 509
+  },
+  "/assets/SellYourData-V_nZ0fjJ.js": {
+    "hash": "bfc886da20f206b25435801639043f46",
+    "size": 16911
+  },
+  "/assets/Terms-Brv2FQt3.js": {
+    "hash": "e601e1de68d86bbf7a972c22e42cb184",
+    "size": 3533
+  },
+  "/assets/TrustGovernance-Cr2zW9b8.js": {
+    "hash": "57ed147c0d4387074439fc3b95ec9809",
+    "size": 5775
+  },
+  "/assets/ValueFactors-DOkJdJm2.js": {
+    "hash": "98ebddd7ebc285300eb9fa694bbd407b",
+    "size": 531
+  },
+  "/assets/WhatDataWeBuy-DW_M9XOK.js": {
+    "hash": "321884e36aa63ae7ecfd585999aafa4a",
+    "size": 10897
+  },
+  "/assets/ban-CzbtHrbk.js": {
+    "hash": "5470ebc888e221f15a13c6d09c39add1",
+    "size": 211
+  },
+  "/assets/clock-DeISebBm.js": {
+    "hash": "2f06dd7c5cea87ee5b525147180901b7",
+    "size": 199
+  },
+  "/assets/countries-O6puotZ_.js": {
+    "hash": "383c08c6e8aca80449d9ed1f2219d9a0",
+    "size": 1960
+  },
+  "/assets/index-C0bgT2ti.js": {
+    "hash": "21f6c8d8f3eb7b2b496a6bed83f89db8",
+    "size": 379678
+  },
+  "/assets/index-DTLyLu4t.css": {
+    "hash": "da89b1d2e7132d7d6f746e7905155a21",
+    "size": 69223
+  },
+  "/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2": {
+    "hash": "8b5589cbc08333c62904b58b187c1401",
+    "size": 25960
+  },
+  "/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2": {
+    "hash": "ad67b369dcdfde0a7119965c5f0c2273",
+    "size": 18748
+  },
+  "/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2": {
+    "hash": "fc33e0f42efd31375bbe011350f72430",
+    "size": 11232
+  },
+  "/assets/inter-greek-wght-normal-CkhJZR-_.woff2": {
+    "hash": "b51265eb3dde6cb9caae832f0d1410dd",
+    "size": 18996
+  },
+  "/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2": {
+    "hash": "25e6c942560690c572feb4fbdbcbca3e",
+    "size": 85068
+  },
+  "/assets/inter-latin-wght-normal-Dx4kXJAl.woff2": {
+    "hash": "6d816f85b659cca213b3dff1d5fcdfd3",
+    "size": 48256
+  },
+  "/assets/inter-tight-cyrillic-ext-wght-normal-okcGN4Nq.woff2": {
+    "hash": "a630ec37dd7280da169c67b8ae5251c9",
+    "size": 26660
+  },
+  "/assets/inter-tight-cyrillic-wght-normal-BS41q_Tv.woff2": {
+    "hash": "86aeb37c56acd764e2f5bcf03d099637",
+    "size": 16996
+  },
+  "/assets/inter-tight-greek-ext-wght-normal-DQgQPNk4.woff2": {
+    "hash": "ea3f200119db3894ecb1474e48630872",
+    "size": 11700
+  },
+  "/assets/inter-tight-greek-wght-normal-sS1B39LI.woff2": {
+    "hash": "f00582c7e9f6e21efcf2ba9df6c851c2",
+    "size": 22192
+  },
+  "/assets/inter-tight-latin-ext-wght-normal-B4u9PlvR.woff2": {
+    "hash": "eecafcb2a2ed71c3a475ad32a2fd69d3",
+    "size": 89800
+  },
+  "/assets/inter-tight-latin-wght-normal-DX-nOvPD.woff2": {
+    "hash": "820722b5d063a2311cbe53b2ee4bbfb6",
+    "size": 44872
+  },
+  "/assets/inter-tight-vietnamese-wght-normal-TKKdAiBA.woff2": {
+    "hash": "61ab1de2875fa614ea9ca9c2f3c958f2",
+    "size": 10480
+  },
+  "/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2": {
+    "hash": "2759cd7f277af7bf9c94ee261d4757f5",
+    "size": 10252
+  },
+  "/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2": {
+    "hash": "6d95933d0d5794e5f94e42587dfc5a34",
+    "size": 12108
+  },
+  "/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2": {
+    "hash": "400d48d080eabd47892a9f7302c46443",
+    "size": 9004
+  },
+  "/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2": {
+    "hash": "ac8179a73f5651a87026c0171ed66322",
+    "size": 15196
+  },
+  "/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2": {
+    "hash": "abe6c7e023c155b7d202a59784b3efba",
+    "size": 40404
+  },
+  "/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2": {
+    "hash": "a1a10e20d9c300c9471faaa01549be3b",
+    "size": 7504
+  },
+  "/assets/jsx-runtime-Dup692PB.js": {
+    "hash": "b48c4a2c6dab9accd320888f1f220206",
+    "size": 163811
+  },
+  "/assets/lock-CgvXm4uB.js": {
+    "hash": "76805c46d0c138960571c7e9e83c9db6",
+    "size": 236
+  },
+  "/assets/prefill-CMmWLpDQ.js": {
+    "hash": "bfe55a957c47f63bc88631d8d3d9032a",
+    "size": 193
+  },
+  "/assets/triangle-exclamation-point-DFYRLmi8.js": {
+    "hash": "8d28cefb39131a2e6b704123d4ab8681",
+    "size": 351
+  },
+  "/assets/useSubmission-C85FavIX.js": {
+    "hash": "d27e3639ffa9f8248bc3244e17347975",
+    "size": 138372
+  },
+  "/contact/index.html": {
+    "hash": "50fe7cc1f6692c96bbab6d6bd918ba81",
+    "size": 35495
+  },
+  "/cookie-policy/index.html": {
+    "hash": "1d94b9e5451a42a6cc320f6adf6c6b80",
+    "size": 19093
+  },
+  "/data-acquisition-policy/index.html": {
+    "hash": "000e7791cd0c53ab0b4598be263df072",
+    "size": 40283
+  },
+  "/data-buying-companies-india/index.html": {
+    "hash": "5977468e53feec847da9ee6d81631fe5",
+    "size": 57969
+  },
+  "/data-buying-companies-usa/index.html": {
+    "hash": "7eacc147220a4f5aa11804f80bb66a8c",
+    "size": 66959
+  },
+  "/data-buying-companies/index.html": {
+    "hash": "defaa25a12eca22ebf70e4fba1b46fb8",
+    "size": 113526
+  },
+  "/data-partners/index.html": {
+    "hash": "4c8346f1f182a1ffae16e78cd427026b",
+    "size": 46234
+  },
+  "/data-submission-terms/index.html": {
+    "hash": "742819f05b6a554d56a39270f2f207b2",
+    "size": 21125
+  },
+  "/exclusivity-agreement/index.html": {
+    "hash": "a145719504223a318f21061c3e5ea168",
+    "size": 40486
+  },
+  "/f10b85cad8a244648ebbc0dcbbb5b501.txt": {
+    "hash": "3003fc7a2b900bd4e24a9be46fe059d8",
+    "size": 32
+  },
+  "/faq/index.html": {
+    "hash": "1fe0b9fe1bd0f9decf84cd53632a527c",
+    "size": 70267
+  },
+  "/favicon-16.png": {
+    "hash": "6a7d9e03c0e293afde36e99f8194276c",
+    "size": 6422
+  },
+  "/favicon-32.png": {
+    "hash": "ab96957592437c2015342050e0f9086b",
+    "size": 7097
+  },
+  "/favicon-64.png": {
+    "hash": "ea7ec4fd023b57f6738188e3e42f5a70",
+    "size": 8469
+  },
+  "/favicon.ico": {
+    "hash": "27c6ae98f9e875a440ab7e1dafc44fd1",
+    "size": 4053
+  },
+  "/favicon.svg": {
+    "hash": "3b314d73307c3c7e72f198f6eb51901f",
+    "size": 8126
+  },
+  "/get-a-data-evaluation/index.html": {
+    "hash": "f8e6fdd96d29688c123eeae694d840f5",
+    "size": 50420
+  },
+  "/global-data-acquisition/index.html": {
+    "hash": "9951749e24924f6d10b7f4644afa57dc",
+    "size": 47722
+  },
+  "/gtm-init.js": {
+    "hash": "568d5c014c95346951ea43d5130335e0",
+    "size": 269
+  },
+  "/how-it-works/index.html": {
+    "hash": "96cbf45ad15c9d18cfb6f12173db74af",
+    "size": 28370
+  },
+  "/icon-192.png": {
+    "hash": "ea21ee01b8947d783c5c6e39bb80cce4",
+    "size": 13995
+  },
+  "/icon-512.png": {
+    "hash": "85a8f16d1ef7374e19e7a84aba9f6a9c",
+    "size": 18996
+  },
+  "/icon-maskable-512.png": {
+    "hash": "d07bdaf642f12a22f6bafb35b6db8fcc",
+    "size": 22300
+  },
+  "/index.html": {
+    "hash": "ac917bc43e24beeb4f6071d22afb5945",
+    "size": 138805
+  },
+  "/industries/agriculture/index.html": {
+    "hash": "a7929c962c8112bc34608f55bf8f69fa",
+    "size": 44171
+  },
+  "/industries/automotive/index.html": {
+    "hash": "fea927d854c7e0c6505a44f90ff72fc8",
+    "size": 42928
+  },
+  "/industries/customer-support/index.html": {
+    "hash": "b02bf251f05a2edd38a10e714414ef26",
+    "size": 42580
+  },
+  "/industries/education-research/index.html": {
+    "hash": "56c9fe56f4817c2218edfaac17c86095",
+    "size": 43865
+  },
+  "/industries/energy/index.html": {
+    "hash": "f23b47368e1282ac8bceb48b28d999be",
+    "size": 43460
+  },
+  "/industries/finance-accounting/index.html": {
+    "hash": "39167cae8dfd37a3a6c808e006dda10f",
+    "size": 45394
+  },
+  "/industries/healthcare/index.html": {
+    "hash": "cd58f7af979af04806421391d4c92ab5",
+    "size": 44514
+  },
+  "/industries/hospitality/index.html": {
+    "hash": "84cebbef367cbd76292d5c12fb61d1b3",
+    "size": 43662
+  },
+  "/industries/human-resources/index.html": {
+    "hash": "d6030db81e2c8222f6cdfd432501ef44",
+    "size": 42331
+  },
+  "/industries/index.html": {
+    "hash": "517445cd00d0e165fb5015a9a874655e",
+    "size": 69398
+  },
+  "/industries/legal-professional-services/index.html": {
+    "hash": "b09f194817c03280fc661b7e0beefe90",
+    "size": 43245
+  },
+  "/industries/logistics/index.html": {
+    "hash": "a8085f374bb5a3bc45d5226fc108d798",
+    "size": 44863
+  },
+  "/industries/manufacturing/index.html": {
+    "hash": "fe3f29f0600090d7d4f24c48cf14861b",
+    "size": 46023
+  },
+  "/industries/other-industries/index.html": {
+    "hash": "2e61bfe97363ff3bbe4f2e1580f2f024",
+    "size": 47067
+  },
+  "/industries/real-estate-construction/index.html": {
+    "hash": "4d3b6bc390fcceac4b58fb93f8d1446b",
+    "size": 44061
+  },
+  "/industries/retail-ecommerce/index.html": {
+    "hash": "4af8960a83edb361560518c711475405",
+    "size": 44300
+  },
+  "/industries/technology-software/index.html": {
+    "hash": "01b189698c8561681c09ca766c22e056",
+    "size": 44487
+  },
+  "/industries/telecommunications/index.html": {
+    "hash": "36bc84e64ab2e4f10dc1863dcdee838e",
+    "size": 42684
+  },
+  "/insights/data-exclusivity-explained/index.html": {
+    "hash": "5fad0c92be2d3fa778c3e26399287941",
+    "size": 25720
+  },
+  "/insights/data-rights-before-you-sell/index.html": {
+    "hash": "69a4f6733f176e8766e563d40e9cfd18",
+    "size": 25306
+  },
+  "/insights/how-to-sell-your-company-data/index.html": {
+    "hash": "c6dfb480451bc105c1222737e57e9170",
+    "size": 31394
+  },
+  "/insights/index.html": {
+    "hash": "37d471274a8d8bbe5fca17d5e898a0e3",
+    "size": 28421
+  },
+  "/insights/selling-data-when-closing-a-business/index.html": {
+    "hash": "9d016d6a982540671e1cbd9ad66b458a",
+    "size": 27081
+  },
+  "/insights/what-determines-the-value-of-business-data/index.html": {
+    "hash": "60e15ae9f7967468a82a60203856e206",
+    "size": 25679
+  },
+  "/insights/why-ai-developers-need-business-data/index.html": {
+    "hash": "00bfd4b815a3cde3a91cef72859fca97",
+    "size": 24963
+  },
+  "/js-flag.js": {
+    "hash": "9d6abcbe9a7c7c3427e365f0270c0bc4",
+    "size": 46
+  },
+  "/logo-light.png": {
+    "hash": "2ad2d783dea461fbbbf814d83872932e",
+    "size": 22994
+  },
+  "/logo-light@2x.png": {
+    "hash": "98742af40cbc763b9b75f2f67e211973",
+    "size": 51682
+  },
+  "/logo.png": {
+    "hash": "5e0373284bdf2425bf2be26257858afd",
+    "size": 25763
+  },
+  "/logo@2x.png": {
+    "hash": "f61e2f0094a7773497e9fc8c5cbe0460",
+    "size": 57933
+  },
+  "/monetize-business-data/index.html": {
+    "hash": "0d827b7ef2490811ff6d0ee2c8afb19f",
+    "size": 40202
+  },
+  "/og-image.png": {
+    "hash": "f93ce99f6f76bcf0c2e9b7658797fcc7",
+    "size": 47183
+  },
+  "/privacy-policy/index.html": {
+    "hash": "5ae078359e070a8e105389d66985a724",
+    "size": 23314
+  },
+  "/release.json": {
+    "hash": "899f133ee40e82abfbcb6d4091d769c6",
+    "size": 377
+  },
+  "/robots.txt": {
+    "hash": "d742fcf55b56aeaa905720109a3d85f3",
+    "size": 91
+  },
+  "/sell-data-to-ai-companies/index.html": {
+    "hash": "2922c2e8e5cb165ad04d44441edcf704",
+    "size": 57099
+  },
+  "/sell-your-data/index.html": {
+    "hash": "62a80cd1a8caa00b2a834b3d804c66b9",
+    "size": 85467
+  },
+  "/site.webmanifest": {
+    "hash": "e7f478a7fc86279e722c6f1400de3490",
+    "size": 709
+  },
+  "/sitemap.xml": {
+    "hash": "1580876f5f242b1395ad0182d978a8f4",
+    "size": 4363
+  },
+  "/terms-of-use/index.html": {
+    "hash": "30dee3f88b7285cc29d4ae715cc46d71",
+    "size": 20340
+  },
+  "/top-paying-companies-for-data/index.html": {
+    "hash": "effd5778dda30860090aab0e298c4aa9",
+    "size": 46444
+  },
+  "/trust-governance/index.html": {
+    "hash": "159b72c0d44d63e419ca613e69f5aefe",
+    "size": 32030
+  },
+  "/us-data-protection/index.html": {
+    "hash": "2c437f207c2404385bc3899810455d86",
+    "size": 42514
+  },
+  "/what-data-we-buy/index.html": {
+    "hash": "8ddceb8e292e61ce5d07233469328ae9",
+    "size": 85542
+  }
+}

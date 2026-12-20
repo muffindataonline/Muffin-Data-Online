@@ -1,0 +1,60 @@
+{
+  "role": "configuration-recovery-only",
+  "tag": "guarded-config-recovery-f5477f8",
+  "account": "ae15894c15258b20de48c9e9c524f21d",
+  "worker": "muffin-data-dev",
+  "commit": "f5477f8884e29e64717f9c29f724c7b8572fdd5d",
+  "tree": "91c64cc9aa68067500200edb540a1768ac462a63",
+  "workerSha256": "4896cedefe2edfc581daa362943eb71324b0943dffeb413791279cc148ded43d",
+  "tarSha256": "0de809afcab2149d73008138655497f620dfbb97825664ccfb613e8a90f47580",
+  "assets": {
+    "path": "ops/development-assets.sha256.json",
+    "count": 132,
+    "sha256": "36a64cc0768c2dc53703c25cb888691089d3dd14f56354a835624c14a498262b"
+  },
+  "allocation": 0,
+  "compatibilityDate": "2025-09-01",
+  "database": "2807f35d-243a-4e3d-b32f-c879310dbd8b",
+  "namespace": "2ec4068cb62a4ca7850a83e160c9cda1",
+  "objectId": "cdbcc3a83ec61c19f0da34513263887047fbe5b80856146410a96517c196a490",
+  "founderPin": "becc39b97ba6a88519a4b9a7f2cdef5499e751d6ba127d270c5ed4ac953c6f29",
+  "probePin": "567c7ff7e3de852bee76484a35f3e77d3a383b65b74b582dca7ba183c9f833ec",
+  "clientIdentitySource": "development/CF_ACCESS_CLIENT_ID; exact live token ID 7fa166b3-6c0f-4d4a-b12b-4b7dec4fe31c",
+  "encryptedHmacSource": "development/NONPROD_PROBE_KEY",
+  "limits": {
+    "outbound": false,
+    "cron": false,
+    "workersDev": false,
+    "previews": false,
+    "routingChanges": false
+  },
+  "liveRecoveryVerified": false,
+  "bindingManifest": {
+    "path": "ops/development-bindings.review.json",
+    "count": 18,
+    "sha256": "cf9a4f9cbba58d6a866dc2b6a9d844966fb3af32cacfcb031fb077fa9ce52954"
+  },
+  "cloudflareAssets": {
+    "path": "ops/development-assets.cloudflare.json",
+    "count": 131,
+    "sha256": "d15495930b487cd3fedd4152e616f4b4cf04babd1f6da050e1934b6de76332c4",
+    "headersSha256": "61cd66f55a11a2d22870b22755e92083bb48948d82cda7f83878a2844e59a5b0",
+    "algorithm": "BLAKE3 of base64 bytes followed by extension without dot; first 32 hex characters"
+  },
+  "runtime": {
+    "sourceEntry": "worker/index.js",
+    "releaseEntry": ".release/worker/index.js",
+    "compatibilityDate": "2025-09-01",
+    "compatibilityFlags": [
+      "nodejs_compat"
+    ],
+    "assets": {
+      "directory": "./dist",
+      "binding": "ASSETS",
+      "not_found_handling": "404-page",
+      "html_handling": "drop-trailing-slash",
+      "run_worker_first": true
+    },
+    "sourceConfigSha256": "4d5f22e73fb930a8cd4e060e8c85494805db4d6509f800643d72e08fe73305fd"
+  }
+}

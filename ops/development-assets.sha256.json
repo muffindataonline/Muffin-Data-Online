@@ -1,0 +1,662 @@
+[
+  {
+    "path": "dist/404.html",
+    "size": 16201,
+    "sha256": "85f3cabaa5ddf4697bda85660d897f4d237ed9415540c6f5db562ce55cc36668"
+  },
+  {
+    "path": "dist/_headers",
+    "size": 737,
+    "sha256": "61cd66f55a11a2d22870b22755e92083bb48948d82cda7f83878a2844e59a5b0"
+  },
+  {
+    "path": "dist/about/index.html",
+    "size": 23303,
+    "sha256": "859b401f13df5403cfb593d275e87ae3623bc07b819b38586483defbdd7d95c7"
+  },
+  {
+    "path": "dist/ai-developers/index.html",
+    "size": 72136,
+    "sha256": "e0e0ce36f2f137a492df4811e0ecba83bed9ebcffcb854c9fa6ffcf97f2e453b"
+  },
+  {
+    "path": "dist/apple-touch-icon.png",
+    "size": 10381,
+    "sha256": "44b4658131ba1041fa23cde92378064cbfdf0d38af4cf25a7d75ea6290d595e5"
+  },
+  {
+    "path": "dist/assets/About-BBavHAvb.js",
+    "size": 5044,
+    "sha256": "62d083a48bb88c10728d9341a2d2daf6effbe5404889bed6c71e0384efe3859a"
+  },
+  {
+    "path": "dist/assets/AiDevelopers-DB2g1eoA.js",
+    "size": 5303,
+    "sha256": "12168c28cdb6037e4794d3c92b84128e74c0131c8493de6e1219d1af3fa9de2a"
+  },
+  {
+    "path": "dist/assets/Article-De_nl40x.js",
+    "size": 2825,
+    "sha256": "31b5c81ec3d3709400b8be29caa584a50d1166ede53b539f960bfebb103f54a5"
+  },
+  {
+    "path": "dist/assets/Button-nLI6Uso-.js",
+    "size": 4496,
+    "sha256": "50f4852dca43fbe0e092f7a7abbf03438fae3afa7068d0f4c24de489082a3541"
+  },
+  {
+    "path": "dist/assets/CheckList-nMhSAmPi.js",
+    "size": 735,
+    "sha256": "d9e2df1f19acc3a651ad9104d62eb57a1fa3772a1f0b1c87ecf49140bb344feb"
+  },
+  {
+    "path": "dist/assets/Contact-DmtbQfz3.js",
+    "size": 5971,
+    "sha256": "e4285a71afa4a68d57ff228a3dac71d6e4561eba8988157cddffd19325720336"
+  },
+  {
+    "path": "dist/assets/CookiePolicy-DbfXqN_g.js",
+    "size": 2237,
+    "sha256": "9442dda6716fcd6e4d68f64d496355093ba06e6ec167e57e02468816067e23b2"
+  },
+  {
+    "path": "dist/assets/DataAcquisitionPolicy-DTrtOqtH.js",
+    "size": 7818,
+    "sha256": "5fd7ad0fd1ed892e4e3cc7ff6c591214cd3b7edb409c4f04b320638d5b6ed7c9"
+  },
+  {
+    "path": "dist/assets/DataPartners-CTh7j4nO.js",
+    "size": 8627,
+    "sha256": "c63c3ebbcae40bc1dcc7fa0854854dd62bff46168fde291e326957a7ac7ae4bf"
+  },
+  {
+    "path": "dist/assets/DataSubmissionTerms-qY9ag7nJ.js",
+    "size": 4182,
+    "sha256": "5f17d61654143012bde1f873270d69b7765183d21009c72b2494f36595d574e7"
+  },
+  {
+    "path": "dist/assets/ExclusivityAgreement-DFp-ND3O.js",
+    "size": 4750,
+    "sha256": "6c996f440a994ba0b4db4dd70e8bce87319da12f28fad960b62226ac230c04b9"
+  },
+  {
+    "path": "dist/assets/Faq-QNzggAgB.js",
+    "size": 2252,
+    "sha256": "23e5422d9b6965d6dcf1dc281c733032e6b01cf0eb75474c684a89a2455416de"
+  },
+  {
+    "path": "dist/assets/FinalCta-CGNhoa_x.js",
+    "size": 1176,
+    "sha256": "6d7fd7c6bbf08594079b235d1232d6f72c2b66564a7581ed183355a91c9a66a8"
+  },
+  {
+    "path": "dist/assets/GetEvaluation-KwsEMpdh.js",
+    "size": 5985,
+    "sha256": "4e0ab5f07936ab4d4888e058c84f1b6ed6e229f43b7586b73334445978459666"
+  },
+  {
+    "path": "dist/assets/GlobalDataAcquisition-BSL2lp2T.js",
+    "size": 4635,
+    "sha256": "3bc104ff71e721b9625c7b5a10b5d963b44c29e6872ced1e351a70939931d8d3"
+  },
+  {
+    "path": "dist/assets/Guide-BWOB9tfA.js",
+    "size": 30071,
+    "sha256": "1c46f63c4a6a4129853579a433a3f89bd4cfe15a2b76d03ad7d187e526a7a9c5"
+  },
+  {
+    "path": "dist/assets/HowItWorks-DcbWqZrg.js",
+    "size": 1731,
+    "sha256": "cab20c9e86eab35b623c7789ec94adadecd3ca275375aed7ebbf763bc111c22e"
+  },
+  {
+    "path": "dist/assets/Industries-CeMXc_3N.js",
+    "size": 3867,
+    "sha256": "91da86731d2acf06f9b8d517b43dac84dfa287674166c31cc271a27e8c9612a2"
+  },
+  {
+    "path": "dist/assets/IndustryDetail-DPcm3ytN.js",
+    "size": 6285,
+    "sha256": "1c082432fcd2fc8db3853d70d92e97a3296fbca7c26483eec5ffeb0612aa76fb"
+  },
+  {
+    "path": "dist/assets/Insights-QSVO-ttD.js",
+    "size": 1874,
+    "sha256": "b2a45449f1389d3d7f0eaca3eb4db5e41be42d0bfd196867be75bfdac2643554"
+  },
+  {
+    "path": "dist/assets/LegalLayout-swckfGQQ.js",
+    "size": 1658,
+    "sha256": "509e4c9c3e24a9b46881e28cc4564ae3b8f2164995bb9ebc12081d92bf90b987"
+  },
+  {
+    "path": "dist/assets/NotFound-CxHCnC7G.js",
+    "size": 805,
+    "sha256": "c39af93f9d7734f68af248e24bafa5d405e74ca4128e2c482074c82f52a9627e"
+  },
+  {
+    "path": "dist/assets/PageHero-4o3FQJA2.js",
+    "size": 1765,
+    "sha256": "a8439325c77cb4fd69e276a7c8e658937589ef85f8c407a0c47f4a951af605f0"
+  },
+  {
+    "path": "dist/assets/Privacy-CivmIJhX.js",
+    "size": 6901,
+    "sha256": "b0c04c03784a407c61e1437f76be828bc96f2409655f6910f258b3769777e010"
+  },
+  {
+    "path": "dist/assets/SectionHeading-CnZvaE29.js",
+    "size": 509,
+    "sha256": "e85a85d2bc86a5da43b061b99c08d8bc304488ba643f853623da8df03f60e262"
+  },
+  {
+    "path": "dist/assets/SellYourData-V_nZ0fjJ.js",
+    "size": 16911,
+    "sha256": "5bb0e0c3adf5eac9c2f8396ef3c6cde5a0804cc8319cce4c0b9965a7953d3520"
+  },
+  {
+    "path": "dist/assets/Terms-Brv2FQt3.js",
+    "size": 3533,
+    "sha256": "f19aa492f938f4247de351ece8177e7a73764cac2d402143e7876321ecbce5ae"
+  },
+  {
+    "path": "dist/assets/TrustGovernance-Cr2zW9b8.js",
+    "size": 5775,
+    "sha256": "2df782ea7ff82c6f5f528497cb3373c6995ff17d204ee1926c1a3128c4e0d75f"
+  },
+  {
+    "path": "dist/assets/ValueFactors-DOkJdJm2.js",
+    "size": 531,
+    "sha256": "e027616442be973874ff30484febe8eb74cd11ebffda0a8c505f81e45f79623a"
+  },
+  {
+    "path": "dist/assets/WhatDataWeBuy-DW_M9XOK.js",
+    "size": 10897,
+    "sha256": "5c8759cdca94401462ba63eced726b9987b36e2134ef51b104fd235ca1b7e324"
+  },
+  {
+    "path": "dist/assets/ban-CzbtHrbk.js",
+    "size": 211,
+    "sha256": "db17fc196cca8cea04526a3014754504fbb702c2bc63d6a844cfdc477a0562fe"
+  },
+  {
+    "path": "dist/assets/clock-DeISebBm.js",
+    "size": 199,
+    "sha256": "ff26ed21734be87d720abc6dbda8231f86222c2910e40195a808172d3c8736c8"
+  },
+  {
+    "path": "dist/assets/countries-O6puotZ_.js",
+    "size": 1960,
+    "sha256": "2104896bfa2d280af46a93915594b9e59852643bac2d87835c41bb97a836f0a7"
+  },
+  {
+    "path": "dist/assets/index-C0bgT2ti.js",
+    "size": 379678,
+    "sha256": "b1106d6b3305a4b4af4e042ddabaada30c84965c3c39419b3c5c08a7d20c2f7b"
+  },
+  {
+    "path": "dist/assets/index-DTLyLu4t.css",
+    "size": 69223,
+    "sha256": "58d876ec17c1c82240f4c118ef7f843485b03210d146f85da850b36ad3db3247"
+  },
+  {
+    "path": "dist/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2",
+    "size": 25960,
+    "sha256": "ca157063339ac4ad418f214f3abfed119b0798ab4d377386ce5c9e5a7a435ebd"
+  },
+  {
+    "path": "dist/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2",
+    "size": 18748,
+    "sha256": "71d5ee93cc1e9f1d520a3a8b66456de18c7879d8df09d57fcd2eaff75fef0075"
+  },
+  {
+    "path": "dist/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2",
+    "size": 11232,
+    "sha256": "6e9e020a25f9b56d418f2c085b1d3c09725a4da23fe693a5b463064606732190"
+  },
+  {
+    "path": "dist/assets/inter-greek-wght-normal-CkhJZR-_.woff2",
+    "size": 18996,
+    "sha256": "1be3448e292fbf05ffe176fe1e43f135013d50b1e7d324ad1a558f623d3bb6f6"
+  },
+  {
+    "path": "dist/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2",
+    "size": 85068,
+    "sha256": "34b9c504cab7a73e37b746343a449132e56cf7b5481af2cb81dc74dcff25c956"
+  },
+  {
+    "path": "dist/assets/inter-latin-wght-normal-Dx4kXJAl.woff2",
+    "size": 48256,
+    "sha256": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62"
+  },
+  {
+    "path": "dist/assets/inter-tight-cyrillic-ext-wght-normal-okcGN4Nq.woff2",
+    "size": 26660,
+    "sha256": "9bba92a871106008d89cc9734c218a3660b92ff647bdfb6879bf0440fba002c0"
+  },
+  {
+    "path": "dist/assets/inter-tight-cyrillic-wght-normal-BS41q_Tv.woff2",
+    "size": 16996,
+    "sha256": "3937173d62f238179ca073aee632d53ebc088967ac841bf213211be05720881a"
+  },
+  {
+    "path": "dist/assets/inter-tight-greek-ext-wght-normal-DQgQPNk4.woff2",
+    "size": 11700,
+    "sha256": "83735bbea54cc7c4e7ee2af3ede4c2bc5e421ba5bdef4cd3ea2ec8d25b5afaa8"
+  },
+  {
+    "path": "dist/assets/inter-tight-greek-wght-normal-sS1B39LI.woff2",
+    "size": 22192,
+    "sha256": "815c54f4279b399a2afb93e99844e0ba6d9df2fc809eab372aa05e8b8d0847da"
+  },
+  {
+    "path": "dist/assets/inter-tight-latin-ext-wght-normal-B4u9PlvR.woff2",
+    "size": 89800,
+    "sha256": "fd9beddaaec644945809da574cf1caf342073c7e4b46a2ea5bd136c8cf1a9eca"
+  },
+  {
+    "path": "dist/assets/inter-tight-latin-wght-normal-DX-nOvPD.woff2",
+    "size": 44872,
+    "sha256": "77fefe8ca19b9f69b5284832c519e0493127c1f091f0a8936884be7721c4e618"
+  },
+  {
+    "path": "dist/assets/inter-tight-vietnamese-wght-normal-TKKdAiBA.woff2",
+    "size": 10480,
+    "sha256": "88599e6f2f36551c98dd836df944179f0d4e31eefa620bb753c96069b53ac55a"
+  },
+  {
+    "path": "dist/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2",
+    "size": 10252,
+    "sha256": "5c66f9e07e90c6d4ac4922cc68d60de26c17b1858e677fb5e603fce3952b3ff2"
+  },
+  {
+    "path": "dist/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2",
+    "size": 12108,
+    "sha256": "d274604c40757f98f07df623a8b8fb5194508a6fa4f5413a7a107f09e3b7452a"
+  },
+  {
+    "path": "dist/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2",
+    "size": 9004,
+    "sha256": "ee863198077f3093ffa81c072581cc4bd608a04e60a8a9c0b846396ce4f14109"
+  },
+  {
+    "path": "dist/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2",
+    "size": 15196,
+    "sha256": "79bfdab9ba467e26eea4122e6f2567e188dd8a09a8c730d501fc487c4ab99c6e"
+  },
+  {
+    "path": "dist/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2",
+    "size": 40404,
+    "sha256": "18be452724bfdc236c074ca94a249a7f41a86752c7d04ab258ce9ed5651f6a7e"
+  },
+  {
+    "path": "dist/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2",
+    "size": 7504,
+    "sha256": "2288795da89dd97e648954b96e22b4501bd85dfc453264460b252f888b582ca2"
+  },
+  {
+    "path": "dist/assets/jsx-runtime-Dup692PB.js",
+    "size": 163811,
+    "sha256": "5832606dda1abe6f5ddee93e72fe58e036a6a07d3a1a8d1cd35487f7bce60afc"
+  },
+  {
+    "path": "dist/assets/lock-CgvXm4uB.js",
+    "size": 236,
+    "sha256": "a38425932d25a7460dd35082ba5d183ef71bc9aae268a4549a329e0442a657c7"
+  },
+  {
+    "path": "dist/assets/prefill-CMmWLpDQ.js",
+    "size": 193,
+    "sha256": "03506c462edbd057d2d96c6f85e59d9167b6c130764dc649ac277f80f4385b06"
+  },
+  {
+    "path": "dist/assets/triangle-exclamation-point-DFYRLmi8.js",
+    "size": 351,
+    "sha256": "b1df241214a784b81b174d8cbcd9be085bac81b365f67f497abcf414272ef37d"
+  },
+  {
+    "path": "dist/assets/useSubmission-C85FavIX.js",
+    "size": 138372,
+    "sha256": "20ab310360c73d25c50ff034f0a2acef4c9665edc911d0695f11164399057d1e"
+  },
+  {
+    "path": "dist/contact/index.html",
+    "size": 35495,
+    "sha256": "d755f1a561ff54dc80bef9f71fbefbbc3f20365dcd5c8bb19b8fd5546bfb98fc"
+  },
+  {
+    "path": "dist/cookie-policy/index.html",
+    "size": 19093,
+    "sha256": "c7a8316ebae415f3646ef32428aaa1e76b3a5935a79490a518a51675af2e438f"
+  },
+  {
+    "path": "dist/data-acquisition-policy/index.html",
+    "size": 40283,
+    "sha256": "40bcfe431ecf34de1fc8e6a87b15e62890ca880a178467c71fd200ddd52673dd"
+  },
+  {
+    "path": "dist/data-buying-companies-india/index.html",
+    "size": 57969,
+    "sha256": "b4c7704282bd112a3dc3f3daa0714c72aa269b853f3284f51f8bc0fb19d7dd1e"
+  },
+  {
+    "path": "dist/data-buying-companies-usa/index.html",
+    "size": 66959,
+    "sha256": "a69fa17cea3964ac3e92f98f02083d6f51a1327b5cdfae586a89fa1d6fe88fc8"
+  },
+  {
+    "path": "dist/data-buying-companies/index.html",
+    "size": 113526,
+    "sha256": "1282de487a4986340b872db931dac433298c3a775ad2dfafa5b4c8339b09331a"
+  },
+  {
+    "path": "dist/data-partners/index.html",
+    "size": 46234,
+    "sha256": "34bad969ed8967e279b1cd21285c061623671340ce7208f32bc0e5a3ef5432ae"
+  },
+  {
+    "path": "dist/data-submission-terms/index.html",
+    "size": 21125,
+    "sha256": "4514bea1989ffbb44c19ade6e80738690c4a19971b75855804fe2e518a9dcf53"
+  },
+  {
+    "path": "dist/exclusivity-agreement/index.html",
+    "size": 40486,
+    "sha256": "3e86de091f5d3d5e53ad55e47ea1737461b800b1c4649c20a58bcee70373c136"
+  },
+  {
+    "path": "dist/f10b85cad8a244648ebbc0dcbbb5b501.txt",
+    "size": 32,
+    "sha256": "83508a7064808bc11c8c86a48de87bdab8e7f939a4a2ca0794aeb9187459323d"
+  },
+  {
+    "path": "dist/faq/index.html",
+    "size": 70267,
+    "sha256": "82382e31765676cfff09c470a7f2a8a95c188b17e1ca723659b6393ba736fd21"
+  },
+  {
+    "path": "dist/favicon-16.png",
+    "size": 6422,
+    "sha256": "49b9444d5fff39127c90239e6db7ce5e30dc8083a55d8b1bbc755909c84cfd11"
+  },
+  {
+    "path": "dist/favicon-32.png",
+    "size": 7097,
+    "sha256": "508b716b83dcee4a931647ee0d2113261cea69edebf7d81bc58b12e2e7d1c0c0"
+  },
+  {
+    "path": "dist/favicon-64.png",
+    "size": 8469,
+    "sha256": "74e5180e9214a107fa4d052d7e665798fa1bb1587be604236ed9507d0ab6f2df"
+  },
+  {
+    "path": "dist/favicon.ico",
+    "size": 4053,
+    "sha256": "844acb39581cd73a16b2ea24a614c56135535834336aca0a825666d56a405eba"
+  },
+  {
+    "path": "dist/favicon.svg",
+    "size": 8126,
+    "sha256": "c3ed4d21ccf568df4cd1cd79ebf7afa1700d53a39358727f32bba053b0178183"
+  },
+  {
+    "path": "dist/get-a-data-evaluation/index.html",
+    "size": 50420,
+    "sha256": "7d5fc4b7c8d5e4782e284d3ea2a64b9438172f5bf2e75734a25bf72d0c1b8511"
+  },
+  {
+    "path": "dist/global-data-acquisition/index.html",
+    "size": 47722,
+    "sha256": "401e06d17f294743a273fbb3903a53612ee52c89652598d19b61458397c1e04c"
+  },
+  {
+    "path": "dist/gtm-init.js",
+    "size": 269,
+    "sha256": "01b8c5aaa4c46c773d42b4331e852548369ae62c768b1d52f9e3328dace3ac24"
+  },
+  {
+    "path": "dist/how-it-works/index.html",
+    "size": 28370,
+    "sha256": "1106e6922f7467011fd886c7382d5b0c54dd458844d505f2123befb37d770668"
+  },
+  {
+    "path": "dist/icon-192.png",
+    "size": 13995,
+    "sha256": "0a5b8a1ff7199ef468007086544111d7cdc88d32da2d45cb20bb9c5d8fa299dc"
+  },
+  {
+    "path": "dist/icon-512.png",
+    "size": 18996,
+    "sha256": "6f311a045975f571fa712799a85f7922007b07ba6e0c82b1a42d5003b97a0486"
+  },
+  {
+    "path": "dist/icon-maskable-512.png",
+    "size": 22300,
+    "sha256": "3f64346382a4122f8074ccd61d44a1dc1ed2e085b0d802a2ebd5fcf767db202f"
+  },
+  {
+    "path": "dist/index.html",
+    "size": 138805,
+    "sha256": "7ffd606a731757e6e5287cb91cf620496646b99619ea557d4e7c4f0bceb96038"
+  },
+  {
+    "path": "dist/industries/agriculture/index.html",
+    "size": 44171,
+    "sha256": "48de0ee64160656d3a669697f7b1264905ae02fd70462981f6cf311edfc861dd"
+  },
+  {
+    "path": "dist/industries/automotive/index.html",
+    "size": 42928,
+    "sha256": "cbc486c27f3d062ec5645e4cf925f0318209475d06543a0c445cbedc6501f4e9"
+  },
+  {
+    "path": "dist/industries/customer-support/index.html",
+    "size": 42580,
+    "sha256": "5ba6aa86d7a527ade7999f7b62bc6087a11d2bf740cbe8556b3df63b0a3718d4"
+  },
+  {
+    "path": "dist/industries/education-research/index.html",
+    "size": 43865,
+    "sha256": "e8287f98175cedc8f151e88aea42e4ca3dbb04db75ab3b11ea6dcb9f74ffeb43"
+  },
+  {
+    "path": "dist/industries/energy/index.html",
+    "size": 43460,
+    "sha256": "315b7d8cd4c08d5aff797c2e6032b152eeb2491330a8c79be40a6933e62340e4"
+  },
+  {
+    "path": "dist/industries/finance-accounting/index.html",
+    "size": 45394,
+    "sha256": "3cd07ea1602cadcd2b206b59fe4c9b16832ab4aae68d4ed26c65fa8687c5c080"
+  },
+  {
+    "path": "dist/industries/healthcare/index.html",
+    "size": 44514,
+    "sha256": "8bad15402da4c88a22e596fb3906b9ea4ff7f3a3dbc8783914f21595f9e40408"
+  },
+  {
+    "path": "dist/industries/hospitality/index.html",
+    "size": 43662,
+    "sha256": "580cbcf93bf62ae8f153e137b920591a762b0661bf7649384990d9150405e11a"
+  },
+  {
+    "path": "dist/industries/human-resources/index.html",
+    "size": 42331,
+    "sha256": "e5b8e4d5f664ed530af8f0a53753dc15de81dc2abcb5e1d53140ee72973b3ae3"
+  },
+  {
+    "path": "dist/industries/index.html",
+    "size": 69398,
+    "sha256": "8fcbeb166e584c96c7185443000a6b6ed7991db6d0ea33190b1725b37770df7e"
+  },
+  {
+    "path": "dist/industries/legal-professional-services/index.html",
+    "size": 43245,
+    "sha256": "e0f85cdbd1324a2565be81ae21e1b46d7ce6b9979507602071c1180f9837fe81"
+  },
+  {
+    "path": "dist/industries/logistics/index.html",
+    "size": 44863,
+    "sha256": "65a013b534df084000146fd4f95d315a05707492af973ac538bb0f9541400c82"
+  },
+  {
+    "path": "dist/industries/manufacturing/index.html",
+    "size": 46023,
+    "sha256": "ea779fbcdc1c6521f913eee1e3c89a0f072779e9225e899238e962d978d03b14"
+  },
+  {
+    "path": "dist/industries/other-industries/index.html",
+    "size": 47067,
+    "sha256": "7ff29d8976c12191aa6f0eaa7fe9c0d588b8910db49af59d6622521c7415ec97"
+  },
+  {
+    "path": "dist/industries/real-estate-construction/index.html",
+    "size": 44061,
+    "sha256": "819cb9abcd8e37c495fd3c46193f14ebfd54a7625e5f3cb1241797d8f3c2e0a2"
+  },
+  {
+    "path": "dist/industries/retail-ecommerce/index.html",
+    "size": 44300,
+    "sha256": "4646781d063ae53ef68bea4c2846580ec29712afa913a0c6bbc6746ea7dfbb7d"
+  },
+  {
+    "path": "dist/industries/technology-software/index.html",
+    "size": 44487,
+    "sha256": "9d59192ae872f72206db9627f0d3b77599b3e202379e06a810638651cede171d"
+  },
+  {
+    "path": "dist/industries/telecommunications/index.html",
+    "size": 42684,
+    "sha256": "9b82e6461f3ad46c423be53709026e44fb788ee4727f790df42fbfe54d991977"
+  },
+  {
+    "path": "dist/insights/data-exclusivity-explained/index.html",
+    "size": 25720,
+    "sha256": "08d8d858fd7e0b9c0ba380e4c1cc73852765e76229d4b956836788bc90a65dc8"
+  },
+  {
+    "path": "dist/insights/data-rights-before-you-sell/index.html",
+    "size": 25306,
+    "sha256": "a7875e478e034cee03c9c6383ab8921752483283fda8e8f1d4bdd885bf956f20"
+  },
+  {
+    "path": "dist/insights/how-to-sell-your-company-data/index.html",
+    "size": 31394,
+    "sha256": "164cd11f8989cccbaed905267ab19283846d84420d783487b4772ce99d64d3c2"
+  },
+  {
+    "path": "dist/insights/index.html",
+    "size": 28421,
+    "sha256": "94f61496c7e7a7341315cfb17e4fccc09aae588ec515fec926b2c0e4526dd874"
+  },
+  {
+    "path": "dist/insights/selling-data-when-closing-a-business/index.html",
+    "size": 27081,
+    "sha256": "e21bbc6b3143d393bae46a82f4a900cd6d670969a08e5a5b8a532aab422ec665"
+  },
+  {
+    "path": "dist/insights/what-determines-the-value-of-business-data/index.html",
+    "size": 25679,
+    "sha256": "1cd468498a414b6dbc4093001f2bf7eda562ab3cf512ee877e38f094e337e22f"
+  },
+  {
+    "path": "dist/insights/why-ai-developers-need-business-data/index.html",
+    "size": 24963,
+    "sha256": "1c5951bca4880be4130e96eb23522964510b1fda78c6dc489e6972be5e676f61"
+  },
+  {
+    "path": "dist/js-flag.js",
+    "size": 46,
+    "sha256": "07e9e867f8ac3af35001da64b63f4b405e3281b52e8cb3956de56d59a6f329b7"
+  },
+  {
+    "path": "dist/logo-light.png",
+    "size": 22994,
+    "sha256": "dd73105262fb82862d88acc39992e5a89b1b04aa48f430514ef79651e27fc801"
+  },
+  {
+    "path": "dist/logo-light@2x.png",
+    "size": 51682,
+    "sha256": "bda3615ab8571353c1e6f833bdc4afc4210d67bbde7f089227227148c14254b7"
+  },
+  {
+    "path": "dist/logo.png",
+    "size": 25763,
+    "sha256": "b0b6576bb4a35ea599c067f495636b0ecb539c835a30a04cd71056450c2c4108"
+  },
+  {
+    "path": "dist/logo@2x.png",
+    "size": 57933,
+    "sha256": "53354918fba273d0ac32b866dba75402f1a68f5aede18ab7974deb4b3ff2833a"
+  },
+  {
+    "path": "dist/monetize-business-data/index.html",
+    "size": 40202,
+    "sha256": "4b29f72a3ee06d7313cd7c4c07a2dd5e2db1cc9fc6bb3b8d2886b1ebe5cb0f27"
+  },
+  {
+    "path": "dist/og-image.png",
+    "size": 47183,
+    "sha256": "2c8274b81376e52384d824145343e28d72c733d8847f4123d86c9b351ed963d6"
+  },
+  {
+    "path": "dist/privacy-policy/index.html",
+    "size": 23314,
+    "sha256": "73aed3af9a18aa8033b6b55ea832dc26ad33ebe8afb193beb22d3583a250bfb7"
+  },
+  {
+    "path": "dist/release.json",
+    "size": 377,
+    "sha256": "900861b21e001fa349489fdaef9df2426130f266f08b80db0f05bebe64e59e91"
+  },
+  {
+    "path": "dist/robots.txt",
+    "size": 91,
+    "sha256": "8fa5c6673f7bffcc520c728be6d7bd04f78bc9b6075d36a7931c1da4ad6625c3"
+  },
+  {
+    "path": "dist/sell-data-to-ai-companies/index.html",
+    "size": 57099,
+    "sha256": "1cdc0abce86bef27ea693a70a8eedb11396642f008d33fa91e1e7356b01a27b3"
+  },
+  {
+    "path": "dist/sell-your-data/index.html",
+    "size": 85467,
+    "sha256": "0d87daa0708f94d1997071919c5f0215c2aec87c5693073f678f00d52b390b5c"
+  },
+  {
+    "path": "dist/site.webmanifest",
+    "size": 709,
+    "sha256": "99f4f9507ef157cbb60b796332885084084c17b63d38acc0a3219c15eba75301"
+  },
+  {
+    "path": "dist/sitemap.xml",
+    "size": 4363,
+    "sha256": "977585de3c7bd2eb068157a7beb295e6dc8fb695cc953a3730a3c424a4f38bb6"
+  },
+  {
+    "path": "dist/terms-of-use/index.html",
+    "size": 20340,
+    "sha256": "93c12b35e9a8d31dc96e8be9defafa42ece18a2066a905d9bdb4d5b92accf866"
+  },
+  {
+    "path": "dist/top-paying-companies-for-data/index.html",
+    "size": 46444,
+    "sha256": "760cec83581817f15c7483d6378ece194d01544485177513238d0703210f1d22"
+  },
+  {
+    "path": "dist/trust-governance/index.html",
+    "size": 32030,
+    "sha256": "a88736bebae92ce8930d25d8c22135272e0c8c133078fecd13e3e51446486960"
+  },
+  {
+    "path": "dist/us-data-protection/index.html",
+    "size": 42514,
+    "sha256": "72694c5ef61bd2d4677d508eb27b9d0f5fe1f6b0d4a6e7fe6165ffe7ea0b18c4"
+  },
+  {
+    "path": "dist/what-data-we-buy/index.html",
+    "size": 85542,
+    "sha256": "59ca4c3fc3b02e618c0316b808fd4e390b1b4fccb06f0b9fc063bf9c9511c9c3"
+  }
+]
