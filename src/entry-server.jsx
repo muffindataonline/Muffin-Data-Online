@@ -3,7 +3,7 @@
  * route so the full page content is in the HTML that search engines receive.
  */
 import { renderToString } from "react-dom/server";
-import { StaticRouter } from "react-router-dom/server";
+import { StaticRouter } from "react-router-dom";
 import App from "./App";
 import { ROUTES, loadNotFound } from "./routes";
 
