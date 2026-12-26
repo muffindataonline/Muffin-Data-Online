@@ -10,7 +10,7 @@ export const SITE = {
   email: "hello@muffindata.online",
   mailto: "mailto:hello@muffindata.online",
   copyrightYear: 2026,
-  tagline: "We buy business data. From every industry. Across the globe.",
+  tagline: "Business dataset licensing for AI research and development.",
   legalEntity: "Muffin Data", // Replace with your registered legal entity name before launch, if different.
   jurisdiction: "India", // Governing law for website terms — confirm with counsel.
   legalUpdated: "26 November 2026",
@@ -28,7 +28,7 @@ export const NAV = [
     label: "Sell your data",
     items: [
       { label: "Sell your data", to: "/sell-your-data", description: "Submit a data asset for a purchase review" },
-      { label: "What data we buy", to: "/what-data-we-buy", description: "Data categories and business domains" },
+      { label: "Data categories we review", to: "/what-data-we-buy", description: "Data categories and business domains" },
       { label: "How it works", to: "/how-it-works", description: "Seven stages from submission to payment" },
       { label: "Our purchase policy", to: "/data-acquisition-policy", description: "Pricing factors, rights and agreements" },
       { label: "24-month exclusivity", to: "/exclusivity-agreement", description: "What exclusivity covers — and what it doesn't" },
@@ -67,7 +67,7 @@ export const NAV = [
 /** Footer columns. */
 export const FOOTER_NAV = [
   { title: "Company", links: [["About us", "/about"], ["Contact", "/contact"], ["Global data acquisition", "/global-data-acquisition"]] },
-  { title: "Sell your data", links: [["Sell your data", "/sell-your-data"], ["Data acquisition policy", "/data-acquisition-policy"], ["24-month exclusivity", "/exclusivity-agreement"], ["What data we buy", "/what-data-we-buy"], ["How it works", "/how-it-works"], ["Get a data evaluation", "/get-a-data-evaluation"]] },
+  { title: "Sell your data", links: [["Sell your data", "/sell-your-data"], ["Data acquisition policy", "/data-acquisition-policy"], ["24-month exclusivity", "/exclusivity-agreement"], ["Data categories we review", "/what-data-we-buy"], ["How it works", "/how-it-works"], ["Get a data evaluation", "/get-a-data-evaluation"]] },
   { title: "Industries", links: [...FEATURED_INDUSTRIES.map((s) => [industryBySlug(s).short, `/industries/${s}`]), ["Other industries", "/industries/other-industries"], ["All industries", "/industries"]] },
   { title: "Partnerships", links: [["Data partners", "/data-partners"], ["AI developers", "/ai-developers"]] },
   { title: "Resources", links: [["Insights", "/insights"], ["Trust & governance", "/trust-governance"], ["FAQs", "/faq"], ["Sell data to AI companies", "/sell-data-to-ai-companies"], ["Monetize business data", "/monetize-business-data"], ["Data buying companies", "/data-buying-companies"], ["US data protection", "/us-data-protection"]] },

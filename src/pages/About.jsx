@@ -37,7 +37,7 @@ export default function About() {
           </div>
           <div>
             <h2 className="text-2xl">Datasets we consider</h2>
-            <p className="mt-3 text-[15.5px] leading-relaxed text-muted">Operational, industrial, financial-workflow, support, research and specialist records from companies across industries and countries. <Link to="/what-data-we-buy" className="link">What data we buy</Link> · <Link to="/industries" className="link">Industries</Link></p>
+            <p className="mt-3 text-[15.5px] leading-relaxed text-muted">Operational, industrial, financial-workflow, support, research and specialist records from companies across industries and countries. <Link to="/what-data-we-buy" className="link">Data categories we review</Link> · <Link to="/industries" className="link">Industries</Link></p>
           </div>
           <div>
             <h2 className="text-2xl">How to contact us</h2>

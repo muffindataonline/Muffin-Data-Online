@@ -12,6 +12,20 @@ const article = () => import("@/pages/Article");
 const guide = () => import("@/pages/Guide");
 
 export const ROUTES = [
+  { path: "/licensing/companies-that-buy-business-data", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/enterprise-data-licensing", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/sell-company-data-for-ai-training", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/monetize-proprietary-business-datasets", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/ai-training-data-marketplace", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/enterprise-dataset-acquisition", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/historical-business-data-licensing", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/operational-workflow-data", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/robotics-training-data", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/industrial-and-manufacturing-datasets", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/software-development-datasets", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/enterprise-communication-datasets", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/licensed-financial-and-professional-datasets", load: () => import("@/pages/LicenceTopic") },
+  { path: "/licensing/multimodal-ai-training-data", load: () => import("@/pages/LicenceTopic") },
   // Sell your data
   { path: "/sell-your-data", load: () => import("@/pages/SellYourData") },
   { path: "/get-a-data-evaluation", load: () => import("@/pages/GetEvaluation") },

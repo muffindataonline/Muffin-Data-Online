@@ -81,7 +81,7 @@ export const GUIDES = [
           },
         ],
         note: "These are categories we assess, not a list of datasets already approved for purchase or licensing.",
-        links: [["What data we buy", "/what-data-we-buy"], ["Industries", "/industries"], ["Selling data when closing a business", "/insights/selling-data-when-closing-a-business"]],
+        links: [["Data categories we review", "/what-data-we-buy"], ["Industries", "/industries"], ["Selling data when closing a business", "/insights/selling-data-when-closing-a-business"]],
       },
       {
         eyebrow: "Not every dataset fits",
@@ -414,7 +414,7 @@ export const GUIDES = [
           "Muffin Data is a direct data acquirer. It evaluates eligible business datasets that companies own or are authorized to provide and, where a dataset qualifies, buys it — or takes a licence — under a signed written agreement that sets the scope, price and any exclusivity. Acquired datasets may then be supplied, under written agreements, to AI developers and other qualified data buyers for permitted uses.",
           "Muffin Data considers submissions from companies worldwide, subject to applicable law. An enquiry is not a promise to buy, and inclusion of any company in this guide is not an endorsement.",
         ],
-        links: [["About Muffin Data", "/about"], ["How it works", "/how-it-works"], ["What data we buy", "/what-data-we-buy"]],
+        links: [["About Muffin Data", "/about"], ["How it works", "/how-it-works"], ["Data categories we review", "/what-data-we-buy"]],
       },
       {
         eyebrow: "Research method",
@@ -536,7 +536,7 @@ export const GUIDES = [
           "Muffin Data is a direct data acquirer and considers datasets from US companies, subject to applicable law. Where a dataset qualifies, it buys or licenses it under a signed written agreement, and may supply it under written agreements to AI developers and other qualified buyers. Muffin Data does not have a US office; enquiries are handled centrally.",
           "Muffin Data will not accept transfers that would breach the Justice Department's bulk data rule, sector laws or your own contracts. An enquiry is not a promise to buy, and no price is guaranteed.",
         ],
-        links: [["How it works", "/how-it-works"], ["What data we buy", "/what-data-we-buy"]],
+        links: [["How it works", "/how-it-works"], ["Data categories we review", "/what-data-we-buy"]],
       },
     ],
     faqs: [
@@ -598,7 +598,7 @@ export const GUIDES = [
         paras: [
           "Data in Indian languages, India-specific operational records and domain data from sectors such as manufacturing, logistics, financial services workflows and agriculture are under-represented in public training data. Public initiatives such as the IndiaAI Datasets Platform collect non-personal datasets for public-good use; commercial buyers, by contrast, negotiate licences or purchases privately.",
         ],
-        links: [["Industries we evaluate", "/industries"], ["What data we buy", "/what-data-we-buy"]],
+        links: [["Industries we evaluate", "/industries"], ["Data categories we review", "/what-data-we-buy"]],
         bg: "paper",
       },
       {

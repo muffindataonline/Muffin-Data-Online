@@ -1,3 +1,4 @@
+import { licensing } from "./licenceTopics.js";
 /**
  * Per-route SEO metadata — the single source for <title>, description,
  * canonical, Open Graph, breadcrumbs, JSON-LD type and sitemap priority.
@@ -13,22 +14,23 @@ const INSIGHTS = ["Insights", "/insights"];
 const LEGAL = ["Legal", "/terms-of-use"];
 
 const STATIC = [
+  ...licensing,
   { path: "/", updated: "2026-12-04", crumb: "Home", priority: "1.0", schema: "home",
-    title: "Muffin Data | We Buy Business Data for AI Training",
-    description: "Muffin Data buys eligible business data from companies worldwide and supplies it, under written agreements, to AI developers. Start with a description." },
+    title: "Muffin Data | Enterprise Data Licensing for AI",
+    description: "We mediate enterprise dataset licensing and may purchase eligible data directly under written agreements. Start with metadata only." },
   { path: "/sell-your-data", crumb: "Sell your data", priority: "1.0", schema: "service",
-    title: "Sell Your Company Data | We Buy Business Data | Muffin Data",
+    title: "Sell Your Company Data | Business Data Licensing | Muffin Data",
     description: "Want to sell your company's business data? Muffin Data evaluates eligible datasets from companies in every industry and country for purchase." },
   { path: "/get-a-data-evaluation", crumb: "Get a data evaluation", priority: "0.9", parent: SELL,
     title: "Get Your Business Data Evaluated | Muffin Data",
     description: "Request an evaluation of your company's data. We review rights, quality, uniqueness and commercial fit. No instant valuations, no obligation." },
   { path: "/industries", crumb: "Industries", priority: "0.9",
-    title: "Industries We Buy Business Data From | Muffin Data",
+    title: "Industries for Data Licensing | Muffin Data",
     description: "Manufacturing, finance, healthcare, retail, logistics, energy and 30+ more sectors: the business data Muffin Data buys, industry by industry." },
   { path: "/global-data-acquisition", updated: "2026-12-03", crumb: "Global data acquisition", priority: "0.8",
     title: "Global Data Acquisition | Buying Business Data Worldwide | Muffin Data",
     description: "Muffin Data buys business data from companies in every region: the Americas, Europe, UK, Middle East, Africa, Asia and Oceania, subject to law." },
-  { path: "/what-data-we-buy", crumb: "What data we buy", priority: "0.9", parent: SELL,
+  { path: "/what-data-we-buy", crumb: "Data categories we review", priority: "0.9", parent: SELL,
     title: "What Data We Buy | Business Data Categories | Muffin Data",
     description: "The business data Muffin Data buys: operational, industrial, financial, support, research, speech, image and multilingual data, from Slack to Jira." },
   { path: "/how-it-works", crumb: "How it works", priority: "0.9", parent: SELL,

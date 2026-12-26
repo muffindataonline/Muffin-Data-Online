@@ -28,7 +28,7 @@ export default function SellYourData() {
     <>
       <PageHero
         crumb="Sell your data"
-        eyebrow="We buy business data"
+        eyebrow="Business data licensing"
         title={<>Sell Your Company's Data <span className="text-gold-deep">to Muffin Data.</span></>}
         intro={<>
           <p>We are actively seeking eligible business datasets from companies worldwide.</p>
@@ -51,7 +51,7 @@ export default function SellYourData() {
           <div>
             <SectionHeading eyebrow="What we consider" title="The types of data we evaluate." />
             <ul className="mt-8 flex flex-wrap gap-2">{DATA_TYPES.map((d) => <li key={d.t} className="chip !py-1.5">{d.t}</li>)}</ul>
-            <p className="mt-6 text-[15px] leading-relaxed text-muted">These categories describe our interests; they are not a list of datasets already approved for acquisition. <Link to="/what-data-we-buy" className="link">What data we buy</Link> · <Link to="/industries" className="link">Industries</Link> · <Link to="/sell-data-to-ai-companies" className="link">Selling data for AI use</Link></p>
+            <p className="mt-6 text-[15px] leading-relaxed text-muted">These categories describe our interests; they are not a list of datasets already approved for acquisition. <Link to="/what-data-we-buy" className="link">Data categories we review</Link> · <Link to="/industries" className="link">Industries</Link> · <Link to="/sell-data-to-ai-companies" className="link">Selling data for AI use</Link></p>
             <div className="card mt-8 p-6">
               <h3 className="font-sans text-base font-semibold tracking-normal">What we need to know first</h3>
               <p className="mt-2 text-sm leading-relaxed text-muted">You do not need to send raw files, customer records, employee records, passwords, system credentials or confidential documents for an initial assessment. A high-level description is enough to begin.</p>

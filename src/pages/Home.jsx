@@ -33,10 +33,10 @@ export default function Home() {
           <div>
             <p className="eyebrow mb-6 !text-gold">Muffin Data · Global business data acquisition · Worldwide</p>
             <h1 className="text-[2.7rem] leading-[1.02] !text-white sm:text-[4rem]">
-              We Buy Business Data{" "}<span className="!text-gold">for AI Training.</span>{" "}<span className="!text-white/55">From Every Industry, Worldwide.</span>
+              Enterprise Data Licensing for AI Training
             </h1>
             <p className="mt-7 max-w-xl text-[18px] leading-relaxed text-white/70">
-              Your company generates valuable data every day — from operations and customer interactions to industrial processes and specialist workflows. Muffin Data is actively looking to acquire eligible business datasets from companies worldwide. <span className="text-white">Tell us about your data. We want to buy it.</span>
+              Your company generates valuable data every day — from operations and customer interactions to industrial processes and specialist workflows. Muffin Data intermediates enterprise licences and may purchase eligible datasets under a separate agreement. <span className="text-white">Describe your data without sending private records. Evaluation does not promise a purchase.</span>
             </p>
             <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center">
               <Button to={CTA.sell.to} arrow>Sell your data to Muffin Data</Button>
@@ -114,7 +114,7 @@ export default function Home() {
         <div className="container-x">
           <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
             <div className="max-w-3xl">
-              <p className="eyebrow mb-4">Industries we buy from</p>
+              <p className="eyebrow mb-4">Industries we evaluate</p>
               <h2 id="ind-h" className={H2}>Eligible business data from practically every industry.</h2>
             </div>
             <Button to="/industries" variant="ghost" arrow className="shrink-0">Industry directory</Button>
@@ -131,7 +131,7 @@ export default function Home() {
             <p className="eyebrow mb-4">Types of data we're interested in</p>
             <h2 id="types-h" className={H2}>From operational records to specialist datasets.</h2>
             <p className="mt-5 text-[16px] leading-relaxed text-muted">Categories we evaluate — not a list of datasets already approved for purchase.</p>
-            <Link to="/what-data-we-buy" className="mt-6 inline-flex items-center gap-1.5 text-[15px] font-semibold hover:text-gold-deep">What data we buy <ArrowRight aria-hidden className="h-4 w-4" /></Link>
+            <Link to="/what-data-we-buy" className="mt-6 inline-flex items-center gap-1.5 text-[15px] font-semibold hover:text-gold-deep">Data categories we review <ArrowRight aria-hidden className="h-4 w-4" /></Link>
           </div>
           <ul className="grid border-t border-line sm:grid-cols-2">
             {DATA_TYPES.map((d, i) => (
@@ -149,7 +149,7 @@ export default function Home() {
         <div className="container-x">
           <div className="max-w-3xl">
             <p className="eyebrow mb-4">Why sell to Muffin Data?</p>
-            <h2 id="why-h" className={H2}>Sell your data directly to the buyer.</h2>
+            <h2 id="why-h" className={H2}>Review licensing options with Muffin Data.</h2>
             <p className="mt-5 text-[17px] leading-relaxed text-ink/70">Your business data may have commercial value beyond its original purpose. Instead of navigating an uncertain process alone, submit your data details to us and discuss a potential acquisition.</p>
           </div>
           <ol className="mt-12 grid gap-px overflow-hidden rounded-[6px] border border-line bg-line sm:grid-cols-2 lg:grid-cols-5">
@@ -168,10 +168,10 @@ export default function Home() {
       <section aria-labelledby="excl-h" className="grid-bg section bg-night text-white">
         <div className="container-x grid gap-12 lg:grid-cols-[1.2fr_1fr] lg:items-center">
           <div>
-            <p className="eyebrow mb-4 !text-gold">Our 24-month exclusivity model</p>
-            <h2 id="excl-h" className={`${H2} !text-white`}>Clear exclusivity, limited to the dataset we buy.</h2>
-            <p className="mt-6 max-w-xl text-[17px] leading-relaxed text-white/65">For qualifying purchases, the seller agrees that the specific dataset identified in the signed purchase agreement will not be sold, licensed, transferred or commercially supplied to another buyer for 24 months. You get a direct, clearly defined purchase opportunity.</p>
-            <div className="mt-8"><Button to="/exclusivity-agreement" arrow>How exclusivity works</Button></div>
+            <p className="eyebrow mb-4 !text-gold">Negotiated terms</p>
+            <h2 id="excl-h" className={`${H2} !text-white`}>Exclusivity depends on the agreement.</h2>
+            <p className="mt-6 max-w-xl text-[17px] leading-relaxed text-white/65">Only where a 24-month restriction is expressly negotiated, the seller agrees that the specific dataset identified in the signed purchase agreement will not be sold, licensed, transferred or commercially supplied to another buyer for 24 months. </p>
+            <div className="mt-8"><Button to="/exclusivity-agreement" arrow>How exclusivity works</Button><Link className="block mt-5 underline" to="/licensing/enterprise-data-licensing">Enterprise data licensing guide</Link></div>
           </div>
           <ul className="space-y-3">
             {[
@@ -195,7 +195,7 @@ export default function Home() {
           <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
             <div className="max-w-3xl">
               <p className="eyebrow mb-4">How the acquisition process works</p>
-              <h2 id="proc-h" className={H2}>Seven stages from submission to payment.</h2>
+              <h2 id="proc-h" className={H2}>Seven stages of a potential purchase.</h2>
               <p className="mt-5 text-[16px] text-muted">Each stage may require additional documentation. No purchase is confirmed until the agreement is signed.</p>
             </div>
             <Button to="/how-it-works" variant="ghost" arrow className="shrink-0">The full process</Button>
@@ -210,7 +210,7 @@ export default function Home() {
           <div className="lg:sticky lg:top-28">
             <p className="eyebrow mb-4">Our data eligibility standards</p>
             <h2 id="manifest-h" className={H2}>Every dataset ships with a safeguards manifest.</h2>
-            <p className="mt-5 max-w-md text-[17px] leading-relaxed text-ink/70">We buy data from legitimate sources only. The seller must demonstrate ownership or authority, disclose restrictions, and personal or sensitive information receives additional review. If a dataset can't pass every line, we don't buy it.</p>
+            <p className="mt-5 max-w-md text-[17px] leading-relaxed text-ink/70">We consider only authorized sources. The seller must demonstrate ownership or authority, disclose restrictions, and personal or sensitive information receives additional review. If a dataset can't pass every line, we don't buy it.</p>
             <Link to="/trust-governance" className="mt-7 inline-flex items-center gap-1.5 text-[15px] font-semibold hover:text-gold-deep">Trust &amp; governance <ArrowRight className="h-4 w-4" aria-hidden /></Link>
           </div>
           <Reveal delay={0.1}><Manifest /></Reveal>
@@ -249,7 +249,7 @@ export default function Home() {
       <section id="sell" aria-labelledby="close-h" className="grid-bg bg-night py-20 text-white sm:py-28">
         <div className="container-x grid gap-12 lg:grid-cols-[1.3fr_1fr] lg:items-center">
           <div>
-            <p className="eyebrow mb-5 !text-gold">We buy your data</p>
+            <p className="eyebrow mb-5 !text-gold">Explore licensing</p>
             <h2 id="close-h" className="text-[2.4rem] leading-[1.03] !text-white sm:text-[3.6rem]">Your business has data. We want to explore buying it.</h2>
             <p className="mt-6 max-w-lg text-[17px] text-white/65">From small businesses to global enterprises. From manufacturing to finance, healthcare, technology, retail, logistics and beyond. No data needs to be shared to start.</p>
             <div className="mt-9 flex flex-wrap gap-3">

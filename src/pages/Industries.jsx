@@ -17,7 +17,7 @@ export default function Industries() {
       <PageHero
         crumb="Industries"
         eyebrow="Industry directory"
-        title={<>We buy business data <span className="text-gold-deep">from practically every industry.</span></>}
+        title={<>Explore data licensing <span className="text-gold-deep">across industries.</span></>}
         intro="Muffin Data is not only interested in technology companies. We evaluate eligible business data from manufacturers, hospitals, retailers, carriers, farms, law firms, call centres and many more. Choose your sector to see the data assets we're interested in and how we assess them."
       >
         <div className="mt-8"><Button to={CTA.sell.to} arrow>Sell your data</Button></div>

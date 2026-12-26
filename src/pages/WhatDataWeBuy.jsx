@@ -16,9 +16,9 @@ export default function WhatDataWeBuy() {
   return (
     <>
       <PageHero
-        crumb="What data we buy"
+        crumb="Data categories we review"
         parent={["Sell your data", "/sell-your-data"]}
-        eyebrow="What data we buy"
+        eyebrow="Data categories we review"
         title={<>Business data, <span className="text-gold-deep">organised by type and domain.</span></>}
         intro="We evaluate a wide range of eligible business data. The categories below describe our acquisition interests — whether a specific dataset is bought depends on an individual evaluation."
       >
